@@ -56,7 +56,7 @@ render frame and can follow.
 | Area | Decision | Rationale |
 | --- | --- | --- |
 | Repository | `muyo-llm`, separate from Muyo | Keeps consumer and library separate; same owner (`v3c70r`). |
-| Consuming Muyo | git submodule + `add_subdirectory`, link `muyo_rg` | **Works as of Muyo #68**, merged `0617102`. A two-file probe configures, builds, links and runs, with Muyo's libraries landing in the consumer's `build/muyo/`. Four properties of the embed carry over and are prerequisites, not bugs: configure still needs the **Vulkan SDK on the environment** (`slangc` and `glslangValidator` are checked unconditionally, Muyo `CMakeLists.txt:130,146`), still needs **network** (VMA is fetched; Catch2 no longer is), third-party **target names are global** (`stb`, `glfw`, `imgui` … — a collision would name neither project), and linking `muyo_rg` pulls `muyo` with it, which is the accepted coupling. Filed as Muyo #73 to close the last three. |
+| Consuming Muyo | git submodule + `add_subdirectory`; link `muyo_rg` (which links `muyo_device` PUBLIC) and `muyo_debug` for host validation | **Works as of Muyo #68**, merged `0617102`. Muyo #318 removed the engine target, its third-party stack and the `Shaders` target, so the library edge is `muyo_rg` + `muyo_device`; the shader corpus and assets live in `muyo-renderer` and this repo supplies its own. The embed still needs the **Vulkan SDK 1.4.363+ on the environment and sourced** (the graph is descriptor-heap-only, so the headers must define `VK_EXT_descriptor_heap` and `glslc` must accept `GL_EXT_descriptor_heap`) and still needs **network** (VMA is fetched). Third-party target names (`SPIRV-Reflect`, `VulkanMemoryAllocator`) remain global. Muyo #73 landed the installable package, which is the alternative to the submodule. |
 | Shaders | Vendor llama.cpp `vulkan-shaders` sources + our own `glslc` rules | No `ggml-vulkan` dependency; only sources and contracts. Since Muyo B1b the graph is descriptor-heap-only, so the vendored heads and the dispatched shaders are compiled with `GL_EXT_descriptor_heap` and index a `heap[]` table in push data. |
 | Shader contract layer | Per-op C++ wrapper replicating defines, spec constants, push-constant struct and heap slots | Muyo has no such layer; this is the bulk of the work. |
 | Push data | Define the struct in muyo-llm; fill `heap[]` from `ctx.GetHeapIndex` and record the block with `ctx.PushData` | The heap pipeline has no `VkPipelineLayout`, so `vkCmdPushConstants` is gone; see §5.1. |
@@ -165,16 +165,20 @@ needed from the coopmat GEMM path; Muyo's roadmap places it in its library track
 
 ### 5.4 Shader source injection
 
-`ShaderAssetManager::LoadShader(name)` reads `shaders/<name>.spv` relative to the CWD
-(`ShaderAsset.h:84`) and accepts only a name. A library client cannot supply SPIR-V bytes, a
-search path, or an in-memory module. Candidate for `#53`.
+Resolved by Muyo #292: `RenderGraphServices::shaderSource` takes an `IShaderSourceProvider`, so a
+host can supply SPIR-V words from memory or a configurable search path; the default remains the
+`shaders/<name>.spv` file lookup. This repo still uses the default, because its build writes the
+`.spv` files next to the binary and runs from the build directory.
 
 ### 5.5 Known constraints, to be measured rather than assumed
 
-- Singleton call sites inside `src/RenderGraph/` (`GetRenderDevice`,
-  `GetRenderResourceManager`); the descriptor manager is no longer a graph service, and the
-  descriptor heap arrives injected.
-- `RenderGraphNodeContext` exposes `meshManager`, which is meaningless to a non-renderer.
+- The device is still the process-wide `GetRenderDevice()` in this consumer; the graph itself no
+  longer looks anything up. `RenderGraphServices` is `{device, resourceAllocator, descriptorHeap}`
+  (plus optional caches and shader source); #272 removed `resourceManager` and #318 removed the
+  engine that owned it.
+- `RenderGraphNodeContext` no longer exposes `meshManager`: #272 took the engine types out of the
+  graph's public surface. This consumer's node callbacks see only the command buffer, pipeline state
+  and the injected heap.
 - No implicit data-flow edges: sharing a resource does not order nodes (`docs/RenderGraph.md`).
 - `RenderGraphBuilder` owns a single in-flight slot (`inFlightCount == 1`), so a second
   `Execute()` blocks; cross-token overlap needs the executor API directly and touches the

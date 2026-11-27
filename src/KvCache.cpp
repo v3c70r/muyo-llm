@@ -6,22 +6,19 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
 #include "RenderGraph/RenderGraphBuilder.h"
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -353,13 +350,13 @@ int RunKvCache()
     }
     std::printf("\n");
 
-    auto* pKeyCache = GetRenderResourceManager()->GetResource<BufferResource>("KeyCache");
-    auto* pValueCache = GetRenderResourceManager()->GetResource<BufferResource>("ValueCacheT");
-    auto* pKey = GetRenderResourceManager()->GetResource<BufferResource>("KeyVector");
-    auto* pValue = GetRenderResourceManager()->GetResource<BufferResource>("ValueVector");
-    auto* pRopePos = GetRenderResourceManager()->GetResource<BufferResource>("RopePositions");
-    auto* pQuery = GetRenderResourceManager()->GetResource<BufferResource>("Query");
-    auto* pOut = GetRenderResourceManager()->GetResource<BufferResource>("AttnOut");
+    auto* pKeyCache = ResolveBuffer(builder, "KeyCache");
+    auto* pValueCache = ResolveBuffer(builder, "ValueCacheT");
+    auto* pKey = ResolveBuffer(builder, "KeyVector");
+    auto* pValue = ResolveBuffer(builder, "ValueVector");
+    auto* pRopePos = ResolveBuffer(builder, "RopePositions");
+    auto* pQuery = ResolveBuffer(builder, "Query");
+    auto* pOut = ResolveBuffer(builder, "AttnOut");
 
     std::vector<float> hostQuery(K_KV_DIM);
     for (uint32_t d = 0; d < K_KV_DIM; ++d)

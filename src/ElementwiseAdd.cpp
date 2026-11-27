@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -12,16 +13,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -186,9 +183,9 @@ int RunElementwiseAdd()
 
     // Upload after Build(): graph-owned buffers are allocated there. SetData stages the copy and
     // waits for it, so the graph's first barrier sees the data in device memory.
-    auto* pA = GetRenderResourceManager()->GetResource<BufferResource>("MatrixA");
-    auto* pB = GetRenderResourceManager()->GetResource<BufferResource>("MatrixB");
-    auto* pD = GetRenderResourceManager()->GetResource<BufferResource>("MatrixD");
+    auto* pA = ResolveBuffer(builder, "MatrixA");
+    auto* pB = ResolveBuffer(builder, "MatrixB");
+    auto* pD = ResolveBuffer(builder, "MatrixD");
     if (pA == nullptr || pB == nullptr || pD == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the add buffers\n");

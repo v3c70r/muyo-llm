@@ -3,12 +3,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <glm/gtc/packing.hpp>
-#include <glm/vec2.hpp>
 #include <string>
 #include <vector>
 
+#include "Float16.h"
 #include "Gguf.h"
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -16,16 +16,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -72,7 +68,7 @@ int RunEmbedding(const std::string& path, int32_t token)
         const auto* halves = reinterpret_cast<const uint16_t*>(bytes.data());
         for (uint32_t d = 0; d < embeddingDim; ++d)
         {
-            expected[d] = glm::unpackHalf2x16(halves[static_cast<size_t>(token) * embeddingDim + d]).x;
+            expected[d] = HalfToFloat(halves[static_cast<size_t>(token) * embeddingDim + d]);
         }
     }
     else
@@ -177,9 +173,9 @@ int RunEmbedding(const std::string& path, int32_t token)
     }
     std::printf("\n");
 
-    auto* pEmbedding = GetRenderResourceManager()->GetResource<BufferResource>("TokenEmbedding");
-    auto* pIndex = GetRenderResourceManager()->GetResource<BufferResource>("TokenIndex");
-    auto* pVector = GetRenderResourceManager()->GetResource<BufferResource>("TokenVector");
+    auto* pEmbedding = ResolveBuffer(builder, "TokenEmbedding");
+    auto* pIndex = ResolveBuffer(builder, "TokenIndex");
+    auto* pVector = ResolveBuffer(builder, "TokenVector");
     pEmbedding->SetData(bytes.data(), bytes.size());
     pIndex->SetData(&token, sizeof(int32_t));
 

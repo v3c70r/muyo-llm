@@ -62,10 +62,12 @@ add_link_options("$<${SANITIZE_CONDITION}:-fsanitize=address,undefined>")
 
 add_executable(muyo_llm ${MUYO_LLM_SOURCES})
 target_include_directories(muyo_llm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-# muyo_rg links muyo PUBLIC (#68). SPIRV-Reflect is no longer named: Muyo declares it as a PUBLIC
-# dependency of muyo now (its commit 6f8d65b, the fix for muyo-llm finding F1), so an embedder
-# inherits it and linking it here would be a workaround for a bug that no longer exists.
-target_link_libraries(muyo_llm PRIVATE muyo_rg muyo ${Vulkan_LIBRARIES})
+# Muyo #318 split the engine away from the library: there is no `muyo` target and no
+# RenderResourceManager/BufferResource. The graph links `muyo_device` PUBLIC, so `muyo_rg` carries the
+# device layer and the allocator this consumer uses. `muyo_debug` is the development-only target that
+# owns validation-layer policy (`InitializeDeviceWithValidation`), which is host policy since #58;
+# linking it here is how this host opts in, and it is not installed or exported by Muyo.
+target_link_libraries(muyo_llm PRIVATE muyo_rg muyo_debug ${Vulkan_LIBRARIES})
 # Muyo's public headers include <vulkan/vulkan.h> and, since the descriptor-heap track, use
 # extension types that only the 1.4.363+ headers define. FindVulkan resolves those from
 # $VULKAN_SDK, but muyo_rg does not propagate its include directory, so an embedder that links

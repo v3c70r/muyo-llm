@@ -14,7 +14,7 @@ These are as important as the gaps, because they are the guarantees `docs/Consum
 
 - **The graph is given its services, not globals (#53).** Muyo `0294326` replaced the 15 singleton
   lookups inside `src/RenderGraph/` with a `RenderGraphServices` constructor (today
-  `{device, resourceManager, descriptorHeap}`, plus optional caches). Every `RenderGraphBuilder` in this repo is now built with it
+  `{device, resourceAllocator, descriptorHeap}`, plus optional caches). Every `RenderGraphBuilder` in this repo is now built with it
   (`src/GraphServices.h`) rather than the transitional `(VkRenderDevice*)` shim, so the graph no
   longer reaches for the engine's globals on the consumer's path. This is the switch Muyo's #53
   commit says flips the `injected, not global` row in `docs/Consumers.md` from *gap* to *holds*;
@@ -23,9 +23,15 @@ These are as important as the gaps, because they are the guarantees `docs/Consum
 - **Embedding works.** After Muyo #68 (`0617102`), `add_subdirectory(<Muyo>)` plus
   `target_link_libraries(muyo_llm PRIVATE muyo_rg)` configures and builds from outside the tree.
   Evidence: this repository's first configure.
-- **Compute-only, windowless execution works end to end.** Device, allocator, resource manager,
-  descriptor heap, then a graph-owned storage buffer written by a compute node and read back on
-  the host. No surface, no swapchain, no frame. Evidence: `muyo_llm --smoke` → `[smoke] OK`.
+- **Compute-only, windowless execution works end to end.** Device, memory allocator, graph
+  resource allocator, descriptor heap, then a graph-owned storage buffer written by a compute node
+  and read back on the host. No surface, no swapchain, no frame. Evidence: `muyo_llm --smoke` →
+  `[smoke] OK`.
+- **The #318 split still leaves a compute-only consumer buildable without the renderer.** After
+  the engine target and its resource manager were deleted, `muyo_rg` + `muyo_device` are the whole
+  link edge; `VkGraphResourceAllocator` and `RenderGraphBuilder::ResolveResource` cover allocation
+  and host access. Evidence: `scripts/sanity.sh` (12 modes) and `--embed` against `2895de6`; the
+  migration is F20-F22.
 - **Specialization constants (#62) and cooperative-matrix enablement (#63) hold.** The device
   reports `cooperative matrix: available` on the development machine (AMDVLK). Evidence:
   `muyo_llm --smoke`'s `[device]` lines.
@@ -424,8 +430,8 @@ resolves the SDK, but `target_link_libraries(muyo_llm PRIVATE muyo_rg)` carries 
 `<vulkan/vulkan.h>`.
 
 Workaround: the consumer adds `${Vulkan_INCLUDE_DIRS}` and a configure-time compile check that fails
-with a named message. Upstream: make the Vulkan headers a PUBLIC usage requirement of `muyo`/
-`muyo_rg`, or state the version floor in the embed instructions. The shader build has the same shape:
+with a named message. Upstream: make the Vulkan headers a PUBLIC usage requirement of `muyo_rg`/
+`muyo_device`, or state the version floor in the embed instructions. The shader build has the same shape:
 a distribution `glslc` accepts the command line but not `GL_EXT_descriptor_heap`, so the consumer
 prefers the SDK's `glslc` (CMakeLists.txt).
 
@@ -473,3 +479,51 @@ the static region from the compiled graph at `Build()` (the count is known befor
 
 LLVMPIPE note: this host cannot reach the failure because the 272 MB embedding tensor trips F18 first;
 the RADV report is the evidence for F19.
+
+## F20 — the graph resolves resources through a const pointer, so host upload/readback needs a cast
+
+**A, confirmed, worked around.** `RenderGraphBuilder::ResolveResource` returns a
+`const IGraphResource*`, but the host's only upload/readback interface is on `IGraphBuffer`:
+`SetData`, `Map` and `Unmap` are non-const. A consumer therefore has to check
+`GetResourceKind()` and then `const_cast` before it can upload weights or read back a result. All 48
+`ResolveBuffer` call sites in this repo go through `src/GraphBuffers.h`, which does exactly that once.
+
+The object is not actually const - the allocator created it mutable and the graph only exposes it
+through a const-qualified lookup - so the cast is sound, but it is a property a consumer has to know
+about to migrate. It became visible with #272's allocator boundary and #318's removal of the engine
+manager: before, `GetRenderResourceManager()->GetResource<BufferResource>()` returned a mutable
+pointer. Upstream: return a mutable `IGraphResource*` from the resolver (the graph owns the object),
+or split the read-only graph view from the host-writable interface, so host access does not require
+a cast.
+
+## F21 — the #318 migration note points a compute consumer at the renderer, which it does not need
+
+**A, confirmed — documentation, not code.** The `0.1.0` changelog's `Removed` entry says "A
+first-party consumer that linked `muyo` (`muyo-llm`) has to link the renderer repository's target
+instead." This consumer did not, and should not: `muyo_rg` + `muyo_device` +
+`VkGraphResourceAllocator` + `ResolveResource` cover every engine use it had (allocation, host
+upload/readback and the resource vocabulary). Linking `muyo_renderer` would pull the
+window/swapchain/ImGui pipeline into a windowless application and add a repository dependency this
+repo's submodule cannot express; it was also not where the removed types were needed, because the
+graph had already stopped knowing engine resource types in #272.
+
+Upstream: correct the migration sentence, and the `docs/Consumers.md` renderer row, to say the
+engine target is replaced by the device allocator for a compute-only consumer and by
+`muyo_renderer` only for a consumer that actually used renderer types. The changelog is the
+notification a third-party consumer reads first, so a wrong default there is expensive.
+
+## F22 — validation opt-in lives in the uninstalled `muyo_debug` target
+
+**C, confirmed, worked around.** Muyo #58/#277 made validation host policy and moved
+`InitializeDeviceWithValidation` into `src/Debug/Validation.{h,cpp}`, which `muyo_debug` owns. The
+target's CMake comment says it is "deliberately not installed or exported: nothing here is a
+consumer-facing guarantee." An embed that takes Muyo as a subdirectory can link it - this repo does,
+and keeps the previous abort-on-validation-error behaviour - but a consumer of the installed
+`Muyo::muyo_rg` package cannot: the helper, its layer list and its abort callback are not in the
+package, so opting in means reimplementing them.
+
+This is the packaging half of #73, not a regression of #58: the policy is correctly the host's. It
+is still a finding because the package is the delivery path for a consumer who is not a submodule
+embed, and "diagnostics are the host's opt-in" then also means "and the host writes the opt-in".
+Upstream: install a small host-policy helper next to the package, or state the opt-in code in the
+package documentation so it is copied rather than invented.

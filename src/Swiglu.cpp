@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -13,16 +14,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -166,9 +163,9 @@ int RunSwiglu()
     }
     std::printf("\n");
 
-    auto* pGate = GetRenderResourceManager()->GetResource<BufferResource>("GluGate");
-    auto* pUp = GetRenderResourceManager()->GetResource<BufferResource>("GluUp");
-    auto* pOutput = GetRenderResourceManager()->GetResource<BufferResource>("GluOutput");
+    auto* pGate = ResolveBuffer(builder, "GluGate");
+    auto* pUp = ResolveBuffer(builder, "GluUp");
+    auto* pOutput = ResolveBuffer(builder, "GluOutput");
     if (pGate == nullptr || pUp == nullptr || pOutput == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the swiglu buffers\n");

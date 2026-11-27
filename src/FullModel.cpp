@@ -15,6 +15,7 @@
 
 #include "ChatTemplate.h"
 #include "Gguf.h"
+#include "GraphBuffers.h"
 #include "GraphDot.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
@@ -23,8 +24,6 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "Sampler.h"
 #include "Tokenizer.h"
 #include "VkRenderDevice.h"
@@ -32,9 +31,7 @@
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -1125,7 +1122,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
         for (const auto& [name, tensor] : weightUploads)
         {
             const std::vector<uint8_t> bytes = reader.ReadTensorData(tensor);
-            auto* resource = GetRenderResourceManager()->GetResource<BufferResource>(name);
+            auto* resource = ResolveBuffer(builder, name);
             if (resource == nullptr)
             {
                 std::fprintf(stderr, "[fail] the graph did not allocate %s\n", name.c_str());
@@ -1138,20 +1135,17 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
         const std::vector<float> maskedScores(static_cast<size_t>(config.heads) * K_MAX_SEQ, K_SCORE_MASK);
         for (uint32_t layer = 0; layer < config.layers; ++layer)
         {
-            GetRenderResourceManager()
-                ->GetResource<BufferResource>(LayerName(layer, "kcache"))
+            ResolveBuffer(builder, LayerName(layer, "kcache"))
                 ->SetData(zeroCache.data(), zeroCache.size() * sizeof(float));
-            GetRenderResourceManager()
-                ->GetResource<BufferResource>(LayerName(layer, "vcache"))
+            ResolveBuffer(builder, LayerName(layer, "vcache"))
                 ->SetData(zeroCache.data(), zeroCache.size() * sizeof(float));
-            GetRenderResourceManager()
-                ->GetResource<BufferResource>(LayerName(layer, "scores"))
+            ResolveBuffer(builder, LayerName(layer, "scores"))
                 ->SetData(maskedScores.data(), maskedScores.size() * sizeof(float));
         }
 
-        auto* pTokenId = GetRenderResourceManager()->GetResource<BufferResource>("token_id");
-        auto* pRopePos = GetRenderResourceManager()->GetResource<BufferResource>("rope_pos");
-        auto* pLogitsResource = GetRenderResourceManager()->GetResource<BufferResource>("logits");
+        auto* pTokenId = ResolveBuffer(builder, "token_id");
+        auto* pRopePos = ResolveBuffer(builder, "rope_pos");
+        auto* pLogitsResource = ResolveBuffer(builder, "logits");
         bool wroteLogits = false;
 
         const int32_t eos = static_cast<int32_t>(reader.UintOr("tokenizer.ggml.eos_token_id", UINT64_MAX));
@@ -1244,7 +1238,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
                                                                                 {"logits", config.vocab}};
                 for (const auto& [name, count] : dumpList)
                 {
-                    auto* resource = GetRenderResourceManager()->GetResource<BufferResource>(name);
+                    auto* resource = ResolveBuffer(builder, name);
                     if (resource == nullptr)
                     {
                         continue;

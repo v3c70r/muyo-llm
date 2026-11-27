@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -12,16 +13,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -126,8 +123,8 @@ int RunArgmax()
     }
     std::printf("\n");
 
-    auto* pLogits = GetRenderResourceManager()->GetResource<BufferResource>("Logits");
-    auto* pIndex = GetRenderResourceManager()->GetResource<BufferResource>("TokenIndex");
+    auto* pLogits = ResolveBuffer(builder, "Logits");
+    auto* pIndex = ResolveBuffer(builder, "TokenIndex");
     if (pLogits == nullptr || pIndex == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the argmax buffers\n");

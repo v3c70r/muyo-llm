@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -12,16 +13,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -162,9 +159,9 @@ int RunGetRows()
     }
     std::printf("\n");
 
-    auto* pWeight = GetRenderResourceManager()->GetResource<BufferResource>("EmbeddingWeight");
-    auto* pIndices = GetRenderResourceManager()->GetResource<BufferResource>("EmbeddingIndices");
-    auto* pOutput = GetRenderResourceManager()->GetResource<BufferResource>("EmbeddingOutput");
+    auto* pWeight = ResolveBuffer(builder, "EmbeddingWeight");
+    auto* pIndices = ResolveBuffer(builder, "EmbeddingIndices");
+    auto* pOutput = ResolveBuffer(builder, "EmbeddingOutput");
     if (pWeight == nullptr || pIndices == nullptr || pOutput == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the get_rows buffers\n");

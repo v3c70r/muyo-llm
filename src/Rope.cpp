@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -13,16 +14,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -177,9 +174,9 @@ int RunRope()
     }
     std::printf("\n");
 
-    auto* pInput = GetRenderResourceManager()->GetResource<BufferResource>("RopeInput");
-    auto* pPos = GetRenderResourceManager()->GetResource<BufferResource>("RopePos");
-    auto* pOutput = GetRenderResourceManager()->GetResource<BufferResource>("RopeOutput");
+    auto* pInput = ResolveBuffer(builder, "RopeInput");
+    auto* pPos = ResolveBuffer(builder, "RopePos");
+    auto* pOutput = ResolveBuffer(builder, "RopeOutput");
     if (pInput == nullptr || pPos == nullptr || pOutput == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the rope buffers\n");
