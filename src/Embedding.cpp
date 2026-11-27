@@ -3,30 +3,26 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <glm/gtc/packing.hpp>
-#include <glm/vec2.hpp>
 #include <string>
 #include <vector>
 
+#include "Float16.h"
 #include "Gguf.h"
+#include "GraphBuffers.h"
 #include "GraphServices.h"
+#include "HeapIndices.h"
 #include "LlamaContracts.h"
 #include "RenderGraph/RenderGraphBuilder.h"
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
-using Muyo::RenderGraph::DescriptorBinding;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -72,7 +68,7 @@ int RunEmbedding(const std::string& path, int32_t token)
         const auto* halves = reinterpret_cast<const uint16_t*>(bytes.data());
         for (uint32_t d = 0; d < embeddingDim; ++d)
         {
-            expected[d] = glm::unpackHalf2x16(halves[static_cast<size_t>(token) * embeddingDim + d]).x;
+            expected[d] = HalfToFloat(halves[static_cast<size_t>(token) * embeddingDim + d]);
         }
     }
     else
@@ -85,7 +81,7 @@ int RunEmbedding(const std::string& path, int32_t token)
     }
 
     RenderGraphBuilder builder(GraphServices());
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     builder.AddResource("TokenEmbedding", BufferResourceDesc{.count = static_cast<uint64_t>(vocabSize) * embeddingDim,
                                                              .stride = sizeof(float),
                                                              .usage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -102,14 +98,12 @@ int RunEmbedding(const std::string& path, int32_t token)
                                                           .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
                                                           .lifetime = ResourceLifetime::Persistent});
 
-    const auto binding = [](uint32_t index) { return DescriptorBinding{.set = 0, .binding = index}; };
-    const auto use = [&binding](const char* handle, ResourceIOType io, uint32_t index)
+    const auto use = [](const char* handle, ResourceIOType io, uint32_t /*bindingSlot*/)
     {
         return ResourceUse{.handle = ResourceHandle(handle),
                            .io = io,
                            .usage = ResourceUsage::STORAGE_BUFFER,
-                           .kind = ResourceKind::BUFFER,
-                           .descriptorBinding = binding(index)};
+                           .kind = ResourceKind::BUFFER};
     };
 
     RenderGraphNodeCreateInfo gatherPass = {
@@ -147,8 +141,11 @@ int RunEmbedding(const std::string& path, int32_t token)
             pushConstants.nb21 = embeddingDim;
             pushConstants.nb22 = embeddingDim;
             pushConstants.nb23 = embeddingDim;
-            vkCmdPushConstants(ctx.commandBuffer, ctx.pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                               sizeof(pushConstants), &pushConstants);
+            SetHeapIndex(pushConstants.heap, llama_add_bindings::A, ctx, "TokenEmbedding",
+                         ResourceUsage::STORAGE_BUFFER);
+            SetHeapIndex(pushConstants.heap, llama_add_bindings::B, ctx, "TokenIndex", ResourceUsage::STORAGE_BUFFER);
+            SetHeapIndex(pushConstants.heap, llama_add_bindings::D, ctx, "TokenVector", ResourceUsage::STORAGE_BUFFER);
+            PushData(ctx, pushConstants);
             vkCmdDispatch(ctx.commandBuffer, (embeddingDim + 511) / 512, 1, 1);
 
             // The compute-write to host-read barrier (docs/Findings.md F4): without it the gather's
@@ -176,9 +173,9 @@ int RunEmbedding(const std::string& path, int32_t token)
     }
     std::printf("\n");
 
-    auto* pEmbedding = GetRenderResourceManager()->GetResource<BufferResource>("TokenEmbedding");
-    auto* pIndex = GetRenderResourceManager()->GetResource<BufferResource>("TokenIndex");
-    auto* pVector = GetRenderResourceManager()->GetResource<BufferResource>("TokenVector");
+    auto* pEmbedding = ResolveBuffer(builder, "TokenEmbedding");
+    auto* pIndex = ResolveBuffer(builder, "TokenIndex");
+    auto* pVector = ResolveBuffer(builder, "TokenVector");
     pEmbedding->SetData(bytes.data(), bytes.size());
     pIndex->SetData(&token, sizeof(int32_t));
 
