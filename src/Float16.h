@@ -12,8 +12,10 @@ namespace muyo_llm
 /// Muyo's engine target and left with it (#318); a header of bit operations is smaller than carrying
 /// a second copy of that dependency and has no build-system cost.
 ///
-/// Rounding is to nearest, ties to even, which is what the shader's F16 storage does and what the
-/// old `glm::packHalf2x16` / `glm::unpackHalf2x16` pair did.
+/// Rounding is to nearest, ties to even, matching IEEE binary16 and the shader's F16 storage. It is
+/// deliberately not the old `glm::packHalf2x16` behaviour: the GLM the removed engine target carried
+/// rounded ties away from zero (measured: 6314 differences in 20M inputs, e.g. 0.00107049942 becomes
+/// 0x1462 here and 0x1463 in GLM). The exact comparison against `_Float16` is the acceptance.
 ///
 /// @param value Finite, infinite or NaN F32 value.
 /// @return Its binary16 encoding, including infinity and NaN.

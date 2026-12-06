@@ -97,8 +97,8 @@ int RunElementwiseAdd()
 
     RenderGraphBuilder builder(GraphServices());
 
-    // A and B are uploaded from the host, so they carry TRANSFER_DST for `BufferResource::SetData`,
-    // which stages the copy rather than assuming host-visible device memory. D is read back on the
+    // A and B are uploaded from the host, so they carry TRANSFER_DST for the graph buffer's
+    // `SetData`, which stages the copy rather than assuming host-visible device memory. D is read back on the
     // host, so CPU_TO_GPU. `PartialSums` is heap slot 3, which `add.comp` declares and indexes
     // unconditionally even when ADD_RMS is off.
     const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;

@@ -57,6 +57,9 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/llama/unicode.cpp"
 # Muyo's instrumented objects fail with undefined `__asan_*` / `__ubsan_*` references.
 set(SANITIZE_CONDITION "$<CONFIG:Sanitize>")
 add_compile_options("$<${SANITIZE_CONDITION}:-fsanitize=address,undefined>"
+                    # Undefined behaviour must fail the run, not print and continue. Without this, a
+                    # `runtime error:` line leaves the exit status 0 and the mode "passes".
+                    "$<${SANITIZE_CONDITION}:-fno-sanitize-recover=undefined>"
                     "$<${SANITIZE_CONDITION}:-fno-omit-frame-pointer>")
 add_link_options("$<${SANITIZE_CONDITION}:-fsanitize=address,undefined>")
 
@@ -93,7 +96,9 @@ set(MUYO_LLM_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 # glslc emits ShaderNonUniform + StorageBufferArrayNonUniformIndexing for a dynamically indexed
 # `layout(descriptor_heap)` array. The device does not enable that Vulkan 1.2 feature and a consumer
 # cannot (Muyo's CreateDevice owns the feature chain), so the build removes the two capability lines
-# the uniform push-data index does not need. See tools/strip_nonuniform_capability.py and F15.
+# the uniform push-data index does not need. The script also refuses a shader or included header that
+# calls `nonuniformEXT`, which the capability alone cannot distinguish with this glslc. See
+# tools/strip_nonuniform_capability.py and F15.
 get_filename_component(MUYO_LLM_VULKAN_BIN "${GLSLC_EXECUTABLE}" DIRECTORY)
 find_program(SPIRV_DIS_EXECUTABLE NAMES spirv-dis HINTS "${MUYO_LLM_VULKAN_BIN}" NO_DEFAULT_PATH REQUIRED)
 find_program(SPIRV_AS_EXECUTABLE NAMES spirv-as HINTS "${MUYO_LLM_VULKAN_BIN}" NO_DEFAULT_PATH REQUIRED)
@@ -114,7 +119,7 @@ foreach (SHADER_SOURCE ${MUYO_LLM_SHADER_SOURCES})
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MUYO_LLM_SHADER_OUTPUT_DIR}"
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.4 -fshader-stage=compute ${SHADER_SOURCE} -o ${SPIRV}
         COMMAND ${Python3_EXECUTABLE} "${MUYO_LLM_STRIP_NONUNIFORM}" --dis "${SPIRV_DIS_EXECUTABLE}"
-                --as "${SPIRV_AS_EXECUTABLE}" ${SPIRV}
+                --as "${SPIRV_AS_EXECUTABLE}" --source ${SHADER_SOURCE} ${SPIRV}
         DEPENDS ${SHADER_SOURCE} "${MUYO_LLM_STRIP_NONUNIFORM}"
         COMMENT "Compiling ${SHADER_NAME}"
         VERBATIM)
@@ -138,13 +143,17 @@ function(muyo_llm_llama_shader name source defines)
         list(APPEND flags "-D${def}")
     endforeach()
     set(spv "${MUYO_LLM_SHADER_OUTPUT_DIR}/${name}.comp.spv")
+    set(include_flags "")
+    foreach(dep ${ARGN})
+        list(APPEND include_flags --include "${dep}")
+    endforeach()
     add_custom_command(
         OUTPUT ${spv}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MUYO_LLM_SHADER_OUTPUT_DIR}"
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.4 -fshader-stage=compute ${flags}
                 "${LLAMA_SHADER_DIR}/${source}" -o ${spv}
         COMMAND ${Python3_EXECUTABLE} "${MUYO_LLM_STRIP_NONUNIFORM}" --dis "${SPIRV_DIS_EXECUTABLE}"
-                --as "${SPIRV_AS_EXECUTABLE}" ${spv}
+                --as "${SPIRV_AS_EXECUTABLE}" --source "${LLAMA_SHADER_DIR}/${source}" ${include_flags} ${spv}
         DEPENDS "${LLAMA_SHADER_DIR}/${source}" "${MUYO_LLM_STRIP_NONUNIFORM}" ${ARGN}
         COMMENT "Compiling ${name}.comp (llama.cpp)"
         VERBATIM)

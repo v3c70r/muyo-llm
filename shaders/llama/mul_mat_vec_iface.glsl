@@ -64,5 +64,8 @@ layout (descriptor_heap) readonly buffer IDS {int data_ids[];} idsHeap[];
 #define data_b_v4 bV4Heap[p.heap[1]].data_b_v4
 #endif
 #ifdef MUL_MAT_ID
-#define data_ids idsHeap[p.heap[5]].data_ids
+// The contract in mul_mat_vec_base.glsl has five heap slots (A, B, D, FUSE0, FUSE1); the ID path
+// needs a sixth for IDS. It is not ported to this push-data table, so compiling it must fail rather
+// than index one past the array.
+#error "MUL_MAT_ID needs a sixth heap slot; the ID path is not ported"
 #endif

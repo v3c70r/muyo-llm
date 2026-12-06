@@ -282,6 +282,12 @@ diffs greedy tokens against llama.cpp, and now also diffs token ids for ASCII, a
 Japanese, emoji and a rendered ChatML turn. Not done: batched prefill (the prompt is still fed one
 token at a time).
 
+**Reopened at the `2895de6` pin.** On the reviewer's RTX 3090 - the only device in that loop that can
+run the whole model - `--forward` produces wrong, nondeterministic tokens at this head and at `main`;
+F24 records the evidence and the apparent read-before-write on layer 4 (Muyo #344). The 12 small
+modes still pass, and the dumps are bit-identical to `main`, so the migration did not cause it. M4 is
+not green until F24 is triaged and the greedy tokens match again.
+
 ### M5 — Maturity assessment and feedback
 
 - Findings written in Muyo's format (`C/A/N/P`, confidence, acceptance criterion).

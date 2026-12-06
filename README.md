@@ -199,6 +199,12 @@ sandbox cannot open `/dev/dri/renderD128` (EACCES), so RADV fails enumeration an
 AMDVLK builds fail `vkCreateInstance`; the physical-driver matrix - descriptor heap versus
 cooperative matrix - is therefore unresolved here and is recorded as F23.
 
+No device in this sandbox ran the whole model: the reviewer's RTX 3090 ran `--forward` at this head
+and it produced wrong, nondeterministic tokens, as it does at `main`; F24 records the evidence and
+the apparent read-before-write on layer 4. The 12 small modes therefore verify the migration, and the
+M4 decode path does not: Muyo [#283](https://github.com/v3c70r/Muyo/issues/283)'s build/allocator
+boxes are delivered, its "run the decode test" box is not.
+
 Since the previous pin `b7ce1fe` (36 commits), the consumer-relevant change is the **repository
 split (#318) and the graph-owned resource boundary (#272)**. This repository no longer links
 `muyo`: the engine target, `RenderResourceManager`, `BufferResource`, `DescriptorManager`,
@@ -211,7 +217,7 @@ corpus and assets moved to [muyo-renderer](https://github.com/v3c70r/muyo-render
 upload/readback goes through `RenderGraphBuilder::ResolveResource` and `IGraphBuffer`
 (`src/GraphBuffers.h`). The same window added the installable package and `0.1.0` version (#73,
 #87), the shader-source provider (#292) and shared pipeline/shader caches (#17), none of which this
-consumer needs yet. The migration is F20-F22 in `docs/Findings.md`; the shader workarounds from the
+consumer needs yet. The migration and validation findings are F20-F26 in `docs/Findings.md`; the shader workarounds from the
 previous pin remain the capability strip in `tools/strip_nonuniform_capability.py`, the explicit
 `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` on every buffer, and the model-sized
 `DescriptorHeapService::Config` in `HeadlessContext`.
@@ -253,9 +259,13 @@ The gaps that blocked M0 and M1 in the plan have closed:
 to *holds* for this consumer in [PR #89](https://github.com/v3c70r/Muyo/pull/89)
 ([issue #88](https://github.com/v3c70r/Muyo/issues/88)).
 
-Open, and not blocking M0/M4: reading the cooperative-matrix property sets can crash under one
+Open, and not blocking M0/M1: reading the cooperative-matrix property sets can crash under one
 driver + validation-layer pairing ([Muyo #72](https://github.com/v3c70r/Muyo/issues/72)); the library
-edge still does not propagate the SDK's Vulkan include directory (F17); the descriptor-heap defaults
-are still frame-sized (F19); the graph's resolver is const, so host upload needs a cast (F20); and the
-package does not carry the validation opt-in helper (F22). F21 corrects the changelog's suggestion
-that a compute-only consumer link the renderer.
+edge still does not propagate the SDK's Vulkan include directory (F17, [#338](https://github.com/v3c70r/Muyo/issues/338));
+the descriptor-heap defaults are still frame-sized (F19, [#340](https://github.com/v3c70r/Muyo/issues/340));
+the graph's resolver is const, so host upload needs a cast (F20, [#341](https://github.com/v3c70r/Muyo/issues/341));
+and the package does not carry the validation opt-in helper (F22, [#343](https://github.com/v3c70r/Muyo/issues/343)).
+F21 ([#342](https://github.com/v3c70r/Muyo/issues/342)) corrects the changelog's suggestion that a compute-only
+consumer link the renderer. F23 is the heap/cooperative-matrix device matrix; F24 ([#344](https://github.com/v3c70r/Muyo/issues/344))
+is the whole-model decode failure, which blocks the M4 result rather than these modes; F25/F26 record
+the vendored-shader port and the sanitize-gate fixes.

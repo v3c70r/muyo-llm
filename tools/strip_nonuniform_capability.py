@@ -14,12 +14,20 @@ capability lines leaves the `ResourceHeapEXT` access intact; `spirv-val --target
 accepts the result and the shader validates against the features the device actually enables. This
 is a workaround for the upstream gap recorded in docs/Findings.md, not a property of the shader.
 
-Usage: strip_nonuniform_capability.py --dis <spirv-dis> --as <spirv-as> <file.spv>
+A genuine `nonuniformEXT` index must not be stripped. glslc (shaderc v2026.4) encodes a real
+non-uniform index as the capability alone, with no `OpDecorate ... NonUniform` line, so the SPIR-V
+check below cannot tell the two apart. The tool therefore takes the shader source (and each included
+file) as arguments and refuses when any of them calls `nonuniformEXT`; the SPIR-V decoration check
+remains as a second guard.
+
+Usage: strip_nonuniform_capability.py --dis <spirv-dis> --as <spirv-as>
+                                      --source <shader> [--include <header> ...] <file.spv>
 The file is rewritten in place only when a capability was present.
 """
 
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,8 +42,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dis", required=True, help="path to spirv-dis")
     parser.add_argument("--as", dest="assembler", required=True, help="path to spirv-as")
+    parser.add_argument("--source", type=pathlib.Path, action="append", required=True,
+                        help="shader source, checked for a genuine nonuniformEXT index")
+    parser.add_argument("--include", type=pathlib.Path, action="append", default=[],
+                        help="included shader header, checked the same way (repeatable)")
     parser.add_argument("spirv", type=pathlib.Path, help="SPIR-V file to rewrite in place")
     args = parser.parse_args()
+
+    for path in [*args.source, *args.include]:
+        source = path.read_text(encoding="utf-8")
+        if re.search(r"\bnonuniformEXT\s*\(", source):
+            print(f"{path}: uses nonuniformEXT; refusing to strip the capability", file=sys.stderr)
+            return 1
 
     with tempfile.TemporaryDirectory() as tempDir:
         text = pathlib.Path(tempDir) / "module.spvasm"

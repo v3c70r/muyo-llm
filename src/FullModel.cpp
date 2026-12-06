@@ -116,7 +116,7 @@ uint64_t ElementCount(const GgufTensorInfo& tensor)
 }
 
 /// Zero base for a resource use.
-ResourceUse MakeUse(const std::string& handle, ResourceIOType io, uint32_t binding)
+ResourceUse MakeUse(const std::string& handle, ResourceIOType io)
 {
     return ResourceUse{.handle = ResourceHandle(handle),
                        .io = io,
@@ -717,11 +717,9 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
         const auto gemvUses = [](const std::string& a, const std::string& b, const std::string& d,
                                  const std::string& fuse0, const std::string& fuse1)
         {
-            return std::vector<ResourceUse>{MakeUse(a, ResourceIOType::READ, llama_mat_vec_bindings::A),
-                                            MakeUse(b, ResourceIOType::READ, llama_mat_vec_bindings::B),
-                                            MakeUse(d, ResourceIOType::READ_WRITE, llama_mat_vec_bindings::D),
-                                            MakeUse(fuse0, ResourceIOType::READ, llama_mat_vec_bindings::FUSE0),
-                                            MakeUse(fuse1, ResourceIOType::READ, llama_mat_vec_bindings::FUSE1)};
+            return std::vector<ResourceUse>{MakeUse(a, ResourceIOType::READ), MakeUse(b, ResourceIOType::READ),
+                                            MakeUse(d, ResourceIOType::READ_WRITE),
+                                            MakeUse(fuse0, ResourceIOType::READ), MakeUse(fuse1, ResourceIOType::READ)};
         };
 
         // The position of the token being decoded. Every callback that needs it captures this by
@@ -774,9 +772,9 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
             addNode(
                 {.nodeName = preNorm,
                  .queueType = QueueType::COMPUTE,
-                 .resourceUses = {MakeUse(input, ResourceIOType::READ, llama_add_bindings::A),
-                                  MakeUse(LayerName(layer, "attn_norm"), ResourceIOType::READ, llama_add_bindings::B),
-                                  MakeUse(xn, ResourceIOType::READ_WRITE, llama_add_bindings::D)},
+                 .resourceUses = {MakeUse(input, ResourceIOType::READ),
+                                  MakeUse(LayerName(layer, "attn_norm"), ResourceIOType::READ),
+                                  MakeUse(xn, ResourceIOType::READ_WRITE)},
                  .shaderNames = {"rms_norm_f32.comp"},
                  .specializationConstants = {{.id = 1, .value = 1}},
                  .execute = RmsNormExecute(config.hidden, config.rmsEps, input, LayerName(layer, "attn_norm"), xn)});
@@ -809,11 +807,10 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
 
             addNode({.nodeName = qRope,
                      .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(q, ResourceIOType::READ, llama_rope_bindings::X),
-                                      MakeUse("rope_pos", ResourceIOType::READ, llama_rope_bindings::Y),
-                                      MakeUse("rope_scratch", ResourceIOType::READ, llama_rope_bindings::Z),
-                                      MakeUse(qr, ResourceIOType::READ_WRITE, llama_rope_bindings::D),
-                                      MakeUse("rope_scratch", ResourceIOType::READ, llama_rope_bindings::I)},
+                     .resourceUses = {MakeUse(q, ResourceIOType::READ), MakeUse("rope_pos", ResourceIOType::READ),
+                                      MakeUse("rope_scratch", ResourceIOType::READ),
+                                      MakeUse(qr, ResourceIOType::READ_WRITE),
+                                      MakeUse("rope_scratch", ResourceIOType::READ)},
                      .shaderNames = {"rope_neox_f32.comp"},
                      .execute = RopeExecute(RopeSpec{.rows = config.heads,
                                                      .headDim = config.headDim,
@@ -828,11 +825,10 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
 
             addNode({.nodeName = kRope,
                      .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(kvec, ResourceIOType::READ, llama_rope_bindings::X),
-                                      MakeUse("rope_pos", ResourceIOType::READ, llama_rope_bindings::Y),
-                                      MakeUse("rope_scratch", ResourceIOType::READ, llama_rope_bindings::Z),
-                                      MakeUse(kcache, ResourceIOType::READ_WRITE, llama_rope_bindings::D),
-                                      MakeUse("rope_scratch", ResourceIOType::READ, llama_rope_bindings::I)},
+                     .resourceUses = {MakeUse(kvec, ResourceIOType::READ), MakeUse("rope_pos", ResourceIOType::READ),
+                                      MakeUse("rope_scratch", ResourceIOType::READ),
+                                      MakeUse(kcache, ResourceIOType::READ_WRITE),
+                                      MakeUse("rope_scratch", ResourceIOType::READ)},
                      .shaderNames = {"rope_neox_f32.comp"},
                      .execute = RopeExecute(RopeSpec{.rows = config.kvHeads,
                                                      .headDim = config.headDim,
@@ -849,8 +845,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
             addNode(
                 {.nodeName = vCopy,
                  .queueType = QueueType::COMPUTE,
-                 .resourceUses = {MakeUse(vvec, ResourceIOType::READ, 0),
-                                  MakeUse(vcache, ResourceIOType::READ_WRITE, 1)},
+                 .resourceUses = {MakeUse(vvec, ResourceIOType::READ), MakeUse(vcache, ResourceIOType::READ_WRITE)},
                  .shaderNames = {"cpy_f32_f32.comp"},
                  .execute = CopyValueColumnExecute(config.kvDim, config.headDim, K_MAX_SEQ, &position, vvec, vcache)});
 
@@ -880,17 +875,17 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
                      .specializationConstants = gemvSpec,
                      .execute = MatVecExecute(scoresSpec)});
 
-            addNode({.nodeName = attnWeights,
-                     .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(scores, ResourceIOType::READ, llama_soft_max_bindings::X),
-                                      MakeUse("softmax_mask", ResourceIOType::READ, llama_soft_max_bindings::Y),
-                                      MakeUse("softmax_sinks", ResourceIOType::READ, llama_soft_max_bindings::Z),
-                                      MakeUse(probs, ResourceIOType::READ_WRITE, llama_soft_max_bindings::D)},
-                     .shaderNames = {"soft_max_f32.comp"},
-                     .specializationConstants = {{.id = llama_soft_max_spec_constants::BLOCK_SIZE,
-                                                  .value = K_SOFT_MAX_BLOCK_SIZE}},
-                     .execute = SoftMaxExecute(config.heads, K_MAX_SEQ, attentionScale, scores, "softmax_mask",
-                                               "softmax_sinks", probs)});
+            addNode(
+                {.nodeName = attnWeights,
+                 .queueType = QueueType::COMPUTE,
+                 .resourceUses = {MakeUse(scores, ResourceIOType::READ), MakeUse("softmax_mask", ResourceIOType::READ),
+                                  MakeUse("softmax_sinks", ResourceIOType::READ),
+                                  MakeUse(probs, ResourceIOType::READ_WRITE)},
+                 .shaderNames = {"soft_max_f32.comp"},
+                 .specializationConstants = {{.id = llama_soft_max_spec_constants::BLOCK_SIZE,
+                                              .value = K_SOFT_MAX_BLOCK_SIZE}},
+                 .execute = SoftMaxExecute(config.heads, K_MAX_SEQ, attentionScale, scores, "softmax_mask",
+                                           "softmax_sinks", probs)});
 
             MatVecSpec valueSpec;
             valueSpec.ncols = K_MAX_SEQ;
@@ -938,23 +933,21 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
 
             addNode({.nodeName = residual1,
                      .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(input, ResourceIOType::READ, llama_add_bindings::A),
-                                      MakeUse(o, ResourceIOType::READ, llama_add_bindings::B),
-                                      MakeUse(x1, ResourceIOType::READ_WRITE, llama_add_bindings::D),
-                                      MakeUse("partial", ResourceIOType::READ_WRITE, llama_add_bindings::PARTIAL_SUMS)},
+                     .resourceUses = {MakeUse(input, ResourceIOType::READ), MakeUse(o, ResourceIOType::READ),
+                                      MakeUse(x1, ResourceIOType::READ_WRITE),
+                                      MakeUse("partial", ResourceIOType::READ_WRITE)},
                      .shaderNames = {"add_f32.comp"},
                      .specializationConstants = {{.id = llama_add_spec_constants::NOREPEAT, .value = 1}},
                      .execute = AddExecute(config.hidden, input, o, x1, "partial")});
 
-            addNode(
-                {.nodeName = postNorm,
-                 .queueType = QueueType::COMPUTE,
-                 .resourceUses = {MakeUse(x1, ResourceIOType::READ, llama_add_bindings::A),
-                                  MakeUse(LayerName(layer, "ffn_norm"), ResourceIOType::READ, llama_add_bindings::B),
-                                  MakeUse(xn2, ResourceIOType::READ_WRITE, llama_add_bindings::D)},
-                 .shaderNames = {"rms_norm_f32.comp"},
-                 .specializationConstants = {{.id = 1, .value = 1}},
-                 .execute = RmsNormExecute(config.hidden, config.rmsEps, x1, LayerName(layer, "ffn_norm"), xn2)});
+            addNode({.nodeName = postNorm,
+                     .queueType = QueueType::COMPUTE,
+                     .resourceUses = {MakeUse(x1, ResourceIOType::READ),
+                                      MakeUse(LayerName(layer, "ffn_norm"), ResourceIOType::READ),
+                                      MakeUse(xn2, ResourceIOType::READ_WRITE)},
+                     .shaderNames = {"rms_norm_f32.comp"},
+                     .specializationConstants = {{.id = 1, .value = 1}},
+                     .execute = RmsNormExecute(config.hidden, config.rmsEps, x1, LayerName(layer, "ffn_norm"), xn2)});
 
             MatVecSpec mlpSpec;
             mlpSpec.ncols = config.hidden;
@@ -985,9 +978,8 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
 
             addNode({.nodeName = swiglu,
                      .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(gate, ResourceIOType::READ, llama_glu_bindings::A),
-                                      MakeUse(up, ResourceIOType::READ, llama_glu_bindings::B),
-                                      MakeUse(act, ResourceIOType::READ_WRITE, llama_glu_bindings::D)},
+                     .resourceUses = {MakeUse(gate, ResourceIOType::READ), MakeUse(up, ResourceIOType::READ),
+                                      MakeUse(act, ResourceIOType::READ_WRITE)},
                      .shaderNames = {"swiglu_f32.comp"},
                      .execute = SwigluExecute(config.feedForward, gate, up, act)});
 
@@ -1011,10 +1003,9 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
 
             addNode({.nodeName = residual2,
                      .queueType = QueueType::COMPUTE,
-                     .resourceUses = {MakeUse(x1, ResourceIOType::READ, llama_add_bindings::A),
-                                      MakeUse(mlpOut, ResourceIOType::READ, llama_add_bindings::B),
-                                      MakeUse(out, ResourceIOType::READ_WRITE, llama_add_bindings::D),
-                                      MakeUse("partial", ResourceIOType::READ_WRITE, llama_add_bindings::PARTIAL_SUMS)},
+                     .resourceUses = {MakeUse(x1, ResourceIOType::READ), MakeUse(mlpOut, ResourceIOType::READ),
+                                      MakeUse(out, ResourceIOType::READ_WRITE),
+                                      MakeUse("partial", ResourceIOType::READ_WRITE)},
                      .shaderNames = {"add_f32.comp"},
                      .specializationConstants = {{.id = llama_add_spec_constants::NOREPEAT, .value = 1}},
                      .execute = AddExecute(config.hidden, x1, mlpOut, out, "partial")});
@@ -1045,24 +1036,23 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
             }
         }
 
-        addNode({.nodeName = "embed",
-                 .queueType = QueueType::COMPUTE,
-                 .resourceUses = {MakeUse("token_embd", ResourceIOType::READ, llama_add_bindings::A),
-                                  MakeUse("token_id", ResourceIOType::READ, llama_add_bindings::B),
-                                  MakeUse("embedding", ResourceIOType::READ_WRITE, llama_add_bindings::D)},
-                 .shaderNames = {"get_rows_f16_f32.comp"},
-                 .execute = GetRowsExecute(config.hidden, config.vocab, "token_embd", "token_id", "embedding")});
-
         addNode(
-            {.nodeName = "final_norm",
+            {.nodeName = "embed",
              .queueType = QueueType::COMPUTE,
-             .resourceUses = {MakeUse(LayerName(config.layers - 1, "out"), ResourceIOType::READ, llama_add_bindings::A),
-                              MakeUse("output_norm", ResourceIOType::READ, llama_add_bindings::B),
-                              MakeUse("final_norm", ResourceIOType::READ_WRITE, llama_add_bindings::D)},
-             .shaderNames = {"rms_norm_f32.comp"},
-             .specializationConstants = {{.id = 1, .value = 1}},
-             .execute = RmsNormExecute(config.hidden, config.rmsEps, LayerName(config.layers - 1, "out"), "output_norm",
-                                       "final_norm")});
+             .resourceUses = {MakeUse("token_embd", ResourceIOType::READ), MakeUse("token_id", ResourceIOType::READ),
+                              MakeUse("embedding", ResourceIOType::READ_WRITE)},
+             .shaderNames = {"get_rows_f16_f32.comp"},
+             .execute = GetRowsExecute(config.hidden, config.vocab, "token_embd", "token_id", "embedding")});
+
+        addNode({.nodeName = "final_norm",
+                 .queueType = QueueType::COMPUTE,
+                 .resourceUses = {MakeUse(LayerName(config.layers - 1, "out"), ResourceIOType::READ),
+                                  MakeUse("output_norm", ResourceIOType::READ),
+                                  MakeUse("final_norm", ResourceIOType::READ_WRITE)},
+                 .shaderNames = {"rms_norm_f32.comp"},
+                 .specializationConstants = {{.id = 1, .value = 1}},
+                 .execute = RmsNormExecute(config.hidden, config.rmsEps, LayerName(config.layers - 1, "out"),
+                                           "output_norm", "final_norm")});
 
         MatVecSpec lmSpec;
         lmSpec.ncols = config.hidden;
@@ -1085,8 +1075,8 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
         addNode(
             {.nodeName = "argmax",
              .queueType = QueueType::COMPUTE,
-             .resourceUses = {MakeUse("logits", ResourceIOType::READ, llama_argmax_bindings::A),
-                              MakeUse("next_token", ResourceIOType::READ_WRITE, llama_argmax_bindings::D)},
+             .resourceUses = {MakeUse("logits", ResourceIOType::READ),
+                              MakeUse("next_token", ResourceIOType::READ_WRITE)},
              .shaderNames = {"argmax_f32.comp"},
              .specializationConstants = {{.id = llama_argmax_spec_constants::BLOCK_SIZE, .value = K_ARGMAX_BLOCK_SIZE}},
              .execute = ArgmaxExecute(config.vocab, "logits", "next_token")});

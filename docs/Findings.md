@@ -380,6 +380,8 @@ driven that way. The graph did not have to grow an API for it.
 
 ## F15 — GLSL descriptor-heap shaders need a non-uniform-indexing feature the device does not enable
 
+**Filed as:** [#336](https://github.com/v3c70r/Muyo/issues/336).
+
 **A, confirmed, worked around.** Against Muyo `b7ce1fe`, `--smoke` aborts in `vkCreateShaderModule`:
 
 ```
@@ -406,6 +408,8 @@ indices. The Slang path is not a substitute for GLSL clients.
 
 ## F16 — a heap-bound buffer must carry `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`, and the graph does not add it
 
+**Filed as:** [#337](https://github.com/v3c70r/Muyo/issues/337).
+
 **C, confirmed, worked around.** A graph-owned buffer declared with `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT`
 only, then bound by a node, aborts at `Build()` when the heap service calls `vkGetBufferDeviceAddress`:
 
@@ -423,6 +427,8 @@ same requirement applies to imported buffers, where the graph cannot change the 
 
 ## F17 — `muyo_rg` does not propagate the Vulkan include directory to an embedder
 
+**Filed as:** [#338](https://github.com/v3c70r/Muyo/issues/338).
+
 **A, confirmed, worked around.** With the 1.4.363 SDK on `CMAKE_PREFIX_PATH`, Muyo's own targets
 compile against the SDK headers, but the consumer's translation units still resolve
 `<vulkan/vulkan.h>` from `/usr/include` (1.4.313) and fail on every descriptor-heap type
@@ -438,6 +444,8 @@ a distribution `glslc` accepts the command line but not `GL_EXT_descriptor_heap`
 prefers the SDK's `glslc` (CMakeLists.txt).
 
 ## F18 — a descriptor range larger than `maxStorageBufferRange` is rejected, and `--forward` hits it on llvmpipe
+
+**Filed as:** [#339](https://github.com/v3c70r/Muyo/issues/339).
 
 **C, pre-existing, device-limited.** `--forward testdata/qwen2.5-0.5b-instruct-fp16.gguf` binds the
 272,269,312-byte embedding tensor as one storage-buffer descriptor. llvmpipe reports
@@ -456,6 +464,8 @@ it anyway (the feature-chain ownership of F8). Upstream: clamp or split a descri
 split at the limit is the model-side fix.
 
 ## F19 — the descriptor-heap defaults are frame-sized, and exhaustion names neither the count nor the limit
+
+**Filed as:** [#340](https://github.com/v3c70r/Muyo/issues/340).
 
 **C, confirmed, worked around.** The full-model forward (`--forward … -i -n 64`) aborts at `Build()`
 on RADV:
@@ -484,6 +494,8 @@ the RADV report is the evidence for F19.
 
 ## F20 — the graph resolves resources through a const pointer, so host upload/readback needs a cast
 
+**Filed as:** [#341](https://github.com/v3c70r/Muyo/issues/341).
+
 **A, confirmed, worked around.** `RenderGraphBuilder::ResolveResource` returns a
 `const IGraphResource*`, but the host's only upload/readback interface is on `IGraphBuffer`:
 `SetData`, `Map` and `Unmap` are non-const. A consumer therefore has to check
@@ -499,6 +511,8 @@ or split the read-only graph view from the host-writable interface, so host acce
 a cast.
 
 ## F21 — the #318 migration note points a compute consumer at the renderer, which it does not need
+
+**Filed as:** [#342](https://github.com/v3c70r/Muyo/issues/342).
 
 **A, confirmed — documentation, not code.** The `0.1.0` changelog's `Removed` entry says "A
 first-party consumer that linked `muyo` (`muyo-llm`) has to link the renderer repository's target
@@ -516,6 +530,8 @@ notification a third-party consumer reads first, so a wrong default there is exp
 
 ## F22 — validation opt-in lives in the uninstalled `muyo_debug` target
 
+**Filed as:** [#343](https://github.com/v3c70r/Muyo/issues/343).
+
 **C, confirmed, worked around.** Muyo #58/#277 made validation host policy and moved
 `InitializeDeviceWithValidation` into `src/Debug/Validation.{h,cpp}`, which `muyo_debug` owns. The
 target's CMake comment says it is "deliberately not installed or exported: nothing here is a
@@ -531,6 +547,8 @@ Upstream: install a small host-policy helper next to the package, or state the o
 package documentation so it is copied rather than invented.
 
 ## F23 — no physical driver here exercises both the descriptor-heap path and cooperative matrix
+
+**Covered by:** [#72](https://github.com/v3c70r/Muyo/issues/72) (cooperative-matrix shape query) and [#283](https://github.com/v3c70r/Muyo/issues/283) (the consumer migration this device matrix serves); no separate issue, because it is an environment constraint rather than a library defect.
 
 **A/C, confirmed as an environment constraint, open.** Muyo B1b makes `VK_EXT_descriptor_heap` +
 `descriptorHeap` a hard requirement for every GPU node; there is no descriptor-set fallback. The M0
@@ -577,3 +595,76 @@ heap is the reported premise and is **not** reproducible in this sandbox, which 
 driver. Upstream: Muyo could state the device class its heap path requires, and (for this consumer's
 sake) keep the cooperative-matrix gap #72 separate from it rather than implying one driver covers
 both. Consumer-side: keep the fallback and record which driver produced any coopmat result.
+
+## F24 — `--forward` is wrong on the RTX 3090 and may read a producer before its write lands
+
+**Filed as:** [#344](https://github.com/v3c70r/Muyo/issues/344).
+
+**A, confirmed on the reviewer host, needs runtime validation on a second device.** The whole-model
+decode is the M4 deliverable, and at head `79ba72d` it produces wrong, nondeterministic tokens there;
+`main` fails the same way, so it is pre-existing rather than a migration regression.
+
+Device: NVIDIA GeForce RTX 3090, Vulkan 1.4.329, driver 595.99.2.0, `descriptorHeap = true`,
+`maxStorageBufferRange = 4294967295` (reviewer host, not this sandbox). Command:
+
+```
+./muyo_llm --forward testdata/qwen2.5-0.5b-instruct-fp16.gguf --tokens 9707,1879 -n 8
+```
+
+Three runs at the head produced three garbage sequences (`112466 58736 320 ...`,
+`81826 81826 40197 ...`, `99944 15154 5373 ...`); three runs at `main` produced three different
+garbage sequences. The README/llama.cpp oracle and `tools/reference_qwen2.py` both give `0` ("!") as
+the first token. With `MUYO_DUMP` set the run is deterministic and the dumps are bit-identical
+between head and `main` (19 files, `cmp`), but still wrong: first token 527 against the reference's 0.
+
+Per layer at step 1 against `reference_qwen2.py`: layers 0-3 match to <= 7.6e-6; at layer 4 `xn` is
+correct, `k_proj` is correct, and **`q_proj`/`v_proj` equal the previous execution's values**. A
+host-side poison write to `b4.xn` before step 1's `Execute()` shows `b4.xn` and `b4.kvec` fresh but
+`b4.q = W_q * (-777) + b_q` exactly: `q_proj` and `v_proj` read `xn` before `pre_norm`'s write landed,
+while `k_proj` read after. Muyo's `MUYO_RG_TRACE` records one W->R buffer barrier on `b4.xn`
+(`ALL_COMMANDS -> ALL_COMMANDS`, `SHADER_READ|SHADER_WRITE -> SHADER_READ`) before the first reader
+(`k_proj`); the later readers rely on stream order past it, and this device does not honour that. The
+minimal repro is one `pre_norm` -> three projections chain.
+
+The same signature at `main` means this is not the descriptor-heap port; it is the finding this
+consumer exists to produce. Triage: graph barrier placement or driver defect - if the former, it is a
+Muyo synchronization bug. Upstream: [#344](https://github.com/v3c70r/Muyo/issues/344). Acceptance: a
+minimal graph reproducing the three-reader read-before-write on the 3090, or a documented
+classification, and then this command reproducing the README's tokens.
+
+## F25 — the vendored llama.cpp shaders were locally ported to the descriptor-heap path
+
+**A, confirmed, accepted divergence.** Muyo B1b removed descriptor sets, so ten files under
+`shaders/llama/` are no longer verbatim: `add.comp`, `argmax.comp`, `generic_binary_head.glsl`,
+`generic_head.glsl`, `generic_unary_head.glsl`, `glu_head.glsl`, `mul_mat_vec_base.glsl`,
+`mul_mat_vec_iface.glsl`, `rope_head.glsl`, `soft_max.comp`. Each `layout(binding = N)` becomes a
+`layout(descriptor_heap)` array indexed from a `heap[]` field appended to the push block that
+`src/LlamaContracts.h` declares; `#extension GL_EXT_nonuniform_qualifier` is added where needed. The
+diff is `git diff 1434fa7..HEAD -- shaders/llama`: 10 files, +137/-37.
+
+The vendored README said "verbatim, do not edit". That rule is amended rather than broken silently:
+`shaders/llama/README.md` now lists the ported files, what the port changes, and how to re-vendor.
+`mul_mm.comp` is not ported (still set/binding, compiled only as evidence, not dispatched). The
+`MUL_MAT_ID` branch of `mul_mat_vec_iface.glsl` is a `#error` because the contract has no sixth heap
+slot; otherwise it would index one past its `heap[5]` array the day it is compiled.
+
+Upstream: llama.cpp at `edd6e2bbd` has no `GL_EXT_descriptor_heap` path and Muyo has no set fallback,
+so there is nothing to upstream until one of those changes. Consumer: diff the ten files against a
+newer llama.cpp and drop the local port when upstream supports the extension.
+
+## F26 — the sanitize gate did not fail on UB, and was device-conditional
+
+**A, confirmed, resolved in this branch.** Two pre-existing problems:
+
+- `CMakeLists.txt`'s Sanitize configuration built with `-fsanitize=address,undefined` but not
+  `-fno-sanitize-recover=undefined` (Muyo's flags have it since #175). A planted signed overflow in
+  `src/main.cpp` printed `runtime error: signed integer overflow` and exited 0, so a mode could
+  "pass" with UB.
+- On the reviewer's RTX 3090, `scripts/sanity.sh sanitize` exited 1 at `--smoke`: LeakSanitizer
+  reported 1805 B in `libdbus`/`libdrm` under the NVIDIA ICD with no project frames, and `san.supp`
+  lacked the module-scoped entries Muyo carries (Muyo #202). The script stops at the first failing
+  mode, so the other 11 never ran.
+
+Resolved: the flag is added; `san.supp` gains `leak:libdbus-1.so` and `leak:libdrm.so.2`; a
+planted-overflow probe now exits non-zero. The 3090 run could not be repeated here (the sandbox
+blocks `/dev/dri`, F23), so the PR's sanitize row is llvmpipe-only and says so.

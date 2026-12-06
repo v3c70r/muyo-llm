@@ -29,6 +29,6 @@ void main()
     const uint index = gl_GlobalInvocationID.x;
     if (index < pc.count)
     {
-        data[nonuniformEXT(pc.dataIndex)].values[index] = index * 3u + 1u;
+        data[pc.dataIndex].values[index] = index * 3u + 1u;
     }
 }
