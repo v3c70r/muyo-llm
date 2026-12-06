@@ -194,6 +194,11 @@ and this machine's llvmpipe reports `maxStorageBufferRange = 128 MB`, so the des
 rejected. The same run fails identically on the previous pin (`b7ce1fe`), so it is a device limit,
 not the migration; it is recorded as F18.
 
+All of the checks above ran on **llvmpipe**, which is the only device this session enumerates. The
+sandbox cannot open `/dev/dri/renderD128` (EACCES), so RADV fails enumeration and the installed
+AMDVLK builds fail `vkCreateInstance`; the physical-driver matrix - descriptor heap versus
+cooperative matrix - is therefore unresolved here and is recorded as F23.
+
 Since the previous pin `b7ce1fe` (36 commits), the consumer-relevant change is the **repository
 split (#318) and the graph-owned resource boundary (#272)**. This repository no longer links
 `muyo`: the engine target, `RenderResourceManager`, `BufferResource`, `DescriptorManager`,
@@ -236,8 +241,10 @@ The gaps that blocked M0 and M1 in the plan have closed:
   `add_subdirectory(<Muyo>)` plus `target_link_libraries(... muyo_rg)` configures and builds.
 - **Specialization constants** — [Muyo #62](https://github.com/v3c70r/Muyo/issues/62), [PR #66](https://github.com/v3c70r/Muyo/pull/66).
 - **Cooperative-matrix enablement** — [Muyo #63](https://github.com/v3c70r/Muyo/issues/63), PR #71.
-  On this machine it is available through **AMDVLK** (11 property sets, `F16/F16->F32` 16x16x16), not
-  through the default RADV driver; AMDVLK is opt-in via `VK_DRIVER_FILES`.
+  The consumer only queries it (`src/main.cpp:89`), never enables it; llvmpipe reports it available.
+  The M0 survey found it on **AMDVLK** (11 property sets, `F16/F16->F32` 16x16x16) and not on RADV,
+  while the graph now requires descriptor heap, so no single physical driver here exercises both;
+  the device matrix is F23.
 - **Static resource byte range** — [Muyo #81](https://github.com/v3c70r/Muyo/issues/81) landed as
   [PR #82](https://github.com/v3c70r/Muyo/pull/82) (`a8c4b55`): a resource use may declare a byte
   `offset`/`size`. This is the weight-slicing primitive; the KV append turned out not to need it.

@@ -30,7 +30,10 @@ multi-session serving; training; prefill/batching (deferred to v2); quantization
 - **Model:** Qwen2.5-0.5B (GQA: asymmetric KV head count, which exercises the KV cache).
 - **Shaders:** llama.cpp's Vulkan compute shaders (`ggml-vulkan/vulkan-shaders`), reused as
   source and compiled by us. `ggml-vulkan` itself is not linked.
-- **Platform:** Vulkan 1.3+, cooperative matrix required (§5.3) — enabled on this GPU via AMDVLK; absent via RADV.
+- **Platform:** Vulkan 1.4 with `VK_EXT_descriptor_heap` + `VK_KHR_shader_untyped_pointers` (the
+  graph is descriptor-heap-only since Muyo B1b). Cooperative matrix is the target for the GEMM
+  path (§5.3), not a requirement of the current 12 modes; no single physical driver on this host
+  covers both, which is F23.
 
 ## 3. Why this workload
 
@@ -116,6 +119,18 @@ Probing per physical device and per ICD:
 | AMD Radeon Graphics (RADV REMBRANDT) | RADV, RDNA2 | **no** | - |
 | AMD Radeon Graphics | AMDVLK | **YES, rev 2** | **M=16 N=16 K=16**, 11 property sets |
 | llvmpipe | lavapipe | YES, rev 2 | M=8 N=8 K=8 |
+
+The table predates the descriptor-heap-only graph. Since B1b the graph requires
+`VK_EXT_descriptor_heap`, and the only driver in the table with cooperative matrix - AMDVLK - does not
+expose it (reported; this sandbox cannot start AMDVLK to re-measure). RADV exposes the heap path but
+not cooperative matrix. So no single physical driver here exercises both halves, and the current 12
+modes do not need to: they only query cooperative matrix (`src/main.cpp:89`), and no shader is
+compiled with `COOPMAT`. F23 records the consequence and the evidence.
+
+That reopens the no-fallback decision below for M2: it assumed a driver with both capabilities. The
+options are to keep the F32/F16 GEMV path as the validated one until a host exposes both, or to
+validate the coopmat GEMM on such a host before making it blocking. llvmpipe has both extensions but
+is not a performance/feature-representative substitute, and `--forward` already stops there at F18.
 
 **Enablement landed** in [Muyo #63](https://github.com/v3c70r/Muyo/issues/63): the device layer queries the
 extension and its feature, enables both when the extension is requested, and fails with a named error when a

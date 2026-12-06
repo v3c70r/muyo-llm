@@ -33,8 +33,9 @@ These are as important as the gaps, because they are the guarantees `docs/Consum
   and host access. Evidence: `scripts/sanity.sh` (12 modes) and `--embed` against `2895de6`; the
   migration is F20-F22.
 - **Specialization constants (#62) and cooperative-matrix enablement (#63) hold.** The device
-  reports `cooperative matrix: available` on the development machine (AMDVLK). Evidence:
-  `muyo_llm --smoke`'s `[device]` lines.
+  reports `cooperative matrix: available` on llvmpipe, the only device this sandbox enumerates;
+  cooperative matrix is queried, not enabled, so this is a capability report rather than a test of a
+  coopmat kernel. Evidence: `muyo_llm --smoke`'s `[device]` lines. The physical-driver matrix is F23.
 
 ## F1 — an embedder must link `SPIRV-Reflect` by hand
 
@@ -131,8 +132,9 @@ clean. Without them, LeakSanitizer reports leaks with no frame in this repositor
 `amdvlk64.so`, and 72,704 bytes from the Vulkan loader's `dlopen` of the ICD inside a library
 constructor (`<unknown module>` ← `call_init` ← `_dl_init`). Both outlive `main()` by design rather
 than by defect. Recorded because a leak report that is 100% third-party is easy to mistake for a
-bug in the consumer, and because AMDVLK is the only driver here that exposes cooperative matrix, so
-`docs/Findings.md`'s F-row for the driver cannot be avoided by switching drivers. `san.supp` carries
+bug in the consumer, and because AMDVLK was the only driver in the M0 survey that exposed
+cooperative matrix, so the driver's F-row cannot be avoided by switching drivers. The current
+validation runs on llvmpipe because the sandbox blocks `/dev/dri` (F23). `san.supp` carries
 the module- and constructor-scoped suppressions, and the rationale, rather than a blanket
 `detect_leaks=0`.
 
@@ -527,3 +529,51 @@ is still a finding because the package is the delivery path for a consumer who i
 embed, and "diagnostics are the host's opt-in" then also means "and the host writes the opt-in".
 Upstream: install a small host-policy helper next to the package, or state the opt-in code in the
 package documentation so it is copied rather than invented.
+
+## F23 — no physical driver here exercises both the descriptor-heap path and cooperative matrix
+
+**A/C, confirmed as an environment constraint, open.** Muyo B1b makes `VK_EXT_descriptor_heap` +
+`descriptorHeap` a hard requirement for every GPU node; there is no descriptor-set fallback. The M0
+device survey found cooperative matrix on AMDVLK (11 property sets) and not on RADV. If AMDVLK also
+lacks `VK_EXT_descriptor_heap` - the premise of this finding - then no physical driver on this host
+can run both halves of the plan's compute story, and the checks in this PR do not test the
+combination:
+
+- This session's sandbox cannot open the render node:
+
+  ```
+  $ python3 -c 'import os; os.open("/dev/dri/renderD128", os.O_RDWR)'
+  PermissionError: [Errno 13] Permission denied: '/dev/dri/renderD128'
+  ```
+
+  RADV therefore fails enumeration with `radv_physical_device.c:2534 Could not open device
+  /dev/dri/renderD128: Permission denied (VK_ERROR_INCOMPATIBLE_DRIVER)`, and the installed AMDVLK
+  builds (2025.Q2.1 from `/etc/vulkan/icd.d/amd_icd64.json`, and the 2026 build under the Radeon
+  Developer Tool Suite) fail `vkCreateInstance` with `ERROR_INCOMPATIBLE_DRIVER`.
+- The only enumerated device is llvmpipe, and it exposes both:
+
+  ```
+  VK_EXT_descriptor_heap        : extension revision 1
+  VK_KHR_cooperative_matrix     : extension revision 2
+  VK_KHR_shader_untyped_pointers: extension revision 1
+  ```
+
+  All 12 modes and the sanitizer run passed there. That proves the heap path on a software driver;
+  it is not hardware validation, and the coopmat property sets are reported for a kernel this
+  consumer does not dispatch.
+- The consumer's cooperative-matrix dependency is currently only a query:
+  `src/main.cpp:89` prints `IsCooperativeMatrixSupported()`, and `HeadlessContext::CreateDevice`
+  requests only the two heap extensions. No shader is compiled with `COOPMAT`, so RADV's missing
+  cooperative matrix is not a blocker for the current 12 modes - only the descriptor heap is.
+- The contradiction becomes real with the M2 coopmat GEMM: that path needs a device exposing both.
+  Options are a non-coopmat fallback (the F32/F16 GEMV path already exists), running the coopmat
+  validation on a host whose physical driver exposes both, or treating the heap requirement as
+  device-class-stated rather than universal. llvmpipe cannot stand in for the feature/performance
+  claim, and `--forward` already stops there at F18.
+
+Confidence: the llvmpipe extensions and the sandbox denial are confirmed; RADV's lack of
+cooperative matrix is inherited from the M0 survey and not re-measured; AMDVLK's lack of descriptor
+heap is the reported premise and is **not** reproducible in this sandbox, which cannot start the
+driver. Upstream: Muyo could state the device class its heap path requires, and (for this consumer's
+sake) keep the cooperative-matrix gap #72 separate from it rather than implying one driver covers
+both. Consumer-side: keep the fallback and record which driver produced any coopmat result.
