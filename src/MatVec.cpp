@@ -2,11 +2,11 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <glm/gtc/packing.hpp>
-#include <glm/vec2.hpp>
 #include <string>
 #include <vector>
 
+#include "Float16.h"
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -14,16 +14,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -45,7 +41,7 @@ constexpr uint32_t K_BLOCK_SIZE = 32;
 
 /// Pack a float into its f16 bit pattern. The inputs are small integers, which f16 represents
 /// exactly, so the weight buffer carries the values the CPU reference uses, bit for bit.
-uint16_t ToHalf(float value) { return static_cast<uint16_t>(glm::packHalf2x16(glm::vec2(value, 0.0F)) & 0xFFFFu); }
+uint16_t ToHalf(float value) { return FloatToHalf(value); }
 
 /// The same sum `mul_mat_vec.comp` computes. The inputs are small integers, whose products summed
 /// over 256 columns are exact in f32 - so the comparison has no tolerance to hide a wrong index in.
@@ -54,7 +50,7 @@ float HostMatVec(const std::vector<uint16_t>& a, const std::vector<float>& b, ui
     float sum = 0.0F;
     for (uint32_t column = 0; column < K_COLS; ++column)
     {
-        sum += glm::unpackHalf2x16(a[row * K_COLS + column]).x * b[column];
+        sum += HalfToFloat(a[row * K_COLS + column]) * b[column];
     }
     return sum;
 }
@@ -184,9 +180,9 @@ int RunMatVec()
     }
     std::printf("\n");
 
-    auto* pA = GetRenderResourceManager()->GetResource<BufferResource>("WeightsA");
-    auto* pB = GetRenderResourceManager()->GetResource<BufferResource>("InputB");
-    auto* pD = GetRenderResourceManager()->GetResource<BufferResource>("OutputD");
+    auto* pA = ResolveBuffer(builder, "WeightsA");
+    auto* pB = ResolveBuffer(builder, "InputB");
+    auto* pD = ResolveBuffer(builder, "OutputD");
     if (pA == nullptr || pB == nullptr || pD == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the matvec buffers\n");

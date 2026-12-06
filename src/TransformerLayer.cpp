@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -15,16 +16,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -534,7 +531,7 @@ int RunTransformerLayer()
 
     const auto upload = [&](const char* name, const std::vector<float>& data)
     {
-        auto* resource = GetRenderResourceManager()->GetResource<BufferResource>(name);
+        auto* resource = ResolveBuffer(builder, name);
         resource->SetData(data.data(), data.size() * sizeof(float));
     };
     upload("Hidden", hostHidden);
@@ -548,9 +545,7 @@ int RunTransformerLayer()
     upload("KeyCache", hostKeys);
     upload("ValueCacheT", hostValuesTransposed);
     const std::vector<int32_t> hostPositions = {0};
-    GetRenderResourceManager()
-        ->GetResource<BufferResource>("RopePositions")
-        ->SetData(hostPositions.data(), hostPositions.size() * sizeof(int32_t));
+    ResolveBuffer(builder, "RopePositions")->SetData(hostPositions.data(), hostPositions.size() * sizeof(int32_t));
 
     builder.Execute();
 
@@ -610,7 +605,7 @@ int RunTransformerLayer()
         expected[i] = x1[i] + mlpOut[i];
     }
 
-    auto* pLayerOut = GetRenderResourceManager()->GetResource<BufferResource>("LayerOut");
+    auto* pLayerOut = ResolveBuffer(builder, "LayerOut");
     if (pLayerOut == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate LayerOut\n");

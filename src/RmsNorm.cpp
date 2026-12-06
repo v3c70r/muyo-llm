@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -13,16 +14,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -173,9 +170,9 @@ int RunRmsNorm()
     }
     std::printf("\n");
 
-    auto* pInput = GetRenderResourceManager()->GetResource<BufferResource>("RmsInput");
-    auto* pWeight = GetRenderResourceManager()->GetResource<BufferResource>("RmsWeight");
-    auto* pOutput = GetRenderResourceManager()->GetResource<BufferResource>("RmsOutput");
+    auto* pInput = ResolveBuffer(builder, "RmsInput");
+    auto* pWeight = ResolveBuffer(builder, "RmsWeight");
+    auto* pOutput = ResolveBuffer(builder, "RmsOutput");
     if (pInput == nullptr || pWeight == nullptr || pOutput == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the rms_norm buffers\n");

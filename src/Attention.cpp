@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeapIndices.h"
 #include "LlamaContracts.h"
@@ -14,16 +15,12 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "VkRenderDevice.h"
 #include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -243,10 +240,10 @@ int RunAttention()
     }
     std::printf("\n");
 
-    auto* pQuery = GetRenderResourceManager()->GetResource<BufferResource>("Query");
-    auto* pKeys = GetRenderResourceManager()->GetResource<BufferResource>("Keys");
-    auto* pValues = GetRenderResourceManager()->GetResource<BufferResource>("ValuesTransposed");
-    auto* pOutput = GetRenderResourceManager()->GetResource<BufferResource>("AttnOutput");
+    auto* pQuery = ResolveBuffer(builder, "Query");
+    auto* pKeys = ResolveBuffer(builder, "Keys");
+    auto* pValues = ResolveBuffer(builder, "ValuesTransposed");
+    auto* pOutput = ResolveBuffer(builder, "AttnOutput");
     if (pQuery == nullptr || pKeys == nullptr || pValues == nullptr || pOutput == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate the attention buffers\n");

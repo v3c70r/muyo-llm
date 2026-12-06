@@ -33,6 +33,13 @@ The device must expose `VK_EXT_descriptor_heap` and `VK_KHR_shader_untyped_point
 CMake fails with a named message if the headers are too old, rather than letting Muyo's headers
 produce the diagnosis.
 
+Muyo #318 split the engine out: there is no `muyo` target, `RenderResourceManager`,
+`BufferResource`, `DescriptorManager` or `SamplerManager` any more. Link `muyo_rg` (which links
+`muyo_device` PUBLIC) and `muyo_debug` for the host's validation opt-in. The graph's allocations come
+from the `IGraphResourceAllocator` `HeadlessContext` owns (`VkGraphResourceAllocator`), and host
+upload/readback of a graph-owned buffer goes through `RenderGraphBuilder::ResolveResource` +
+`IGraphBuffer` (`src/GraphBuffers.h`, and F20 for why the helper exists).
+
 ```bash
 # against the submodule (after `git submodule update --init --recursive`)
 source "$VULKAN_SDK/setup-env.sh"

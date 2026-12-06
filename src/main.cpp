@@ -16,12 +16,12 @@
 
 #include "Argmax.h"
 #include "Attention.h"
-#include "DescriptorManager.h"
 #include "ElementwiseAdd.h"
 #include "Embedding.h"
 #include "FullModel.h"
 #include "GetRows.h"
 #include "GgufSummary.h"
+#include "GraphBuffers.h"
 #include "GraphServices.h"
 #include "HeadlessContext.h"
 #include "HeapIndices.h"
@@ -32,8 +32,6 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
-#include "RenderResource.h"
-#include "RenderResourceManager.h"
 #include "RmsNorm.h"
 #include "Rope.h"
 #include "SoftMax.h"
@@ -45,9 +43,7 @@
 
 namespace
 {
-using Muyo::BufferResource;
 using Muyo::GetRenderDevice;
-using Muyo::GetRenderResourceManager;
 using Muyo::RenderGraph::BufferResourceDesc;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
@@ -59,6 +55,7 @@ using Muyo::RenderGraph::ResourceKind;
 using Muyo::RenderGraph::ResourceLifetime;
 using Muyo::RenderGraph::ResourceUsage;
 using Muyo::RenderGraph::ResourceUse;
+using muyo_llm::ResolveBuffer;
 
 /// Elements the smoke node writes. One element per invocation, 64 invocations per workgroup.
 constexpr uint32_t K_ELEMENT_COUNT = 1024;
@@ -157,7 +154,7 @@ int RunSmoke()
 
     builder.Execute();
 
-    auto* pValues = GetRenderResourceManager()->GetResource<BufferResource>("SmokeValues");
+    auto* pValues = ResolveBuffer(builder, "SmokeValues");
     if (pValues == nullptr)
     {
         std::fprintf(stderr, "[fail] the graph did not allocate SmokeValues\n");

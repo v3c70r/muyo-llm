@@ -185,28 +185,36 @@ ASan/UBSan.
 
 ## Upstream state
 
-**Validated against Muyo `b7ce1fe`** ("docs: reconcile the roadmaps and board after B2"). Rebuilt and
-re-ran `scripts/sanity.sh` (all 12 modes, validation on) with no compile error and no named runtime
-failure. `scripts/verify-forward.sh` is **not** green here: the 0.5B model's embedding tensor is
-272 MB and this machine's llvmpipe reports `maxStorageBufferRange = 128 MB`, so the descriptor write
-is rejected. The same run fails identically on the previous pin (`64947cd`), so it is a device limit,
+**Validated against Muyo `2895de6`** ("docs: post-split sync of roadmap, README, baseline and
+process refs"). Rebuilt and re-ran `scripts/sanity.sh` (all 12 modes, validation on) and
+`scripts/sanity.sh sanitize` with no compile error and no named runtime failure. `--embed
+testdata/stories260K.gguf 5`, `--model`, and the static `MUYO_RG_DOT` export of the 0.5B graph also
+pass. `scripts/verify-forward.sh` is **not** green here: the 0.5B model's embedding tensor is 272 MB
+and this machine's llvmpipe reports `maxStorageBufferRange = 128 MB`, so the descriptor write is
+rejected. The same run fails identically on the previous pin (`b7ce1fe`), so it is a device limit,
 not the migration; it is recorded as F18.
 
-Since the previous pin `64947cd` (44 commits), the consumer-relevant change is the **descriptor-heap
-track** (B0-B2: `82a10a0` … `1896bae`, with the graph made heap-only by `2ef6505`): the graph path no
-longer has descriptor sets, descriptor-set layouts, descriptor pools or a pipeline layout. A node's
-resources are reached through `layout(descriptor_heap)` arrays indexed by words the node supplies,
-and the node records its push block with `vkCmdPushDataEXT` (`ctx.PushData`); every GPU node needs
-the injected `DescriptorHeapService`, and the device needs `VK_EXT_descriptor_heap` plus
-`VK_KHR_shader_untyped_pointers`. The same window also landed per-execution transient arenas (#40,
-`1896bae`), shared pipeline/shader caches (#17, `650381b`/`5b8cc63`/`658dfe3`), the
-`shader64BitIndexing`-aware descriptor range work, and a large tooling/warnings pass. This consumer
-was migrated in the same pass: every dispatched shader indexes a `heap[]` table in its push block,
-every node fills it from `ctx.GetHeapIndex`, and `src/GraphServices.h` injects the heap service. The
-findings this produced are F15-F19 in `docs/Findings.md`; the workarounds are the capability
-strip in `tools/strip_nonuniform_capability.py`, the explicit
-`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` on every buffer, and a model-sized
+Since the previous pin `b7ce1fe` (36 commits), the consumer-relevant change is the **repository
+split (#318) and the graph-owned resource boundary (#272)**. This repository no longer links
+`muyo`: the engine target, `RenderResourceManager`, `BufferResource`, `DescriptorManager`,
+`SamplerManager`, the engine's third-party stack and the `Shaders` target are gone, and the shader
+corpus and assets moved to [muyo-renderer](https://github.com/v3c70r/muyo-renderer). `muyo_rg` links
+`muyo_device` PUBLIC, so those two are the whole library edge; validation is the host's choice since
+#58/#277, and this repo opts in by linking Muyo's development-only `muyo_debug` and calling
+`InitializeDeviceWithValidation`. The graph's allocator is now the injected
+`RenderGraphServices::resourceAllocator` (`muyo_device`'s `VkGraphResourceAllocator`), and host
+upload/readback goes through `RenderGraphBuilder::ResolveResource` and `IGraphBuffer`
+(`src/GraphBuffers.h`). The same window added the installable package and `0.1.0` version (#73,
+#87), the shader-source provider (#292) and shared pipeline/shader caches (#17), none of which this
+consumer needs yet. The migration is F20-F22 in `docs/Findings.md`; the shader workarounds from the
+previous pin remain the capability strip in `tools/strip_nonuniform_capability.py`, the explicit
+`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` on every buffer, and the model-sized
 `DescriptorHeapService::Config` in `HeadlessContext`.
+
+The previous pin, `b7ce1fe`, was the descriptor-heap B2 reconciliation: the graph path had no
+descriptor sets, layouts, pools or pipeline layout, and every dispatched shader indexed a
+`layout(descriptor_heap)` array with words the node supplied through `ctx.PushData`. The migration
+to that path, and the findings it produced (F15-F19), are the previous pass's record.
 
 The previous pin `64947cd` was the ThreadSanitizer scoped-sanity change (`0a9bd55` in master).
 The pin before it, `f3ecbf1`, landed **#16's transient aliasing** (`36d8ab2` … `9ef01ac`, with
@@ -239,6 +247,8 @@ to *holds* for this consumer in [PR #89](https://github.com/v3c70r/Muyo/pull/89)
 ([issue #88](https://github.com/v3c70r/Muyo/issues/88)).
 
 Open, and not blocking M0/M4: reading the cooperative-matrix property sets can crash under one
-driver + validation-layer pairing ([Muyo #72](https://github.com/v3c70r/Muyo/issues/72)), and the
-rest of the library boundary ([Muyo #53](https://github.com/v3c70r/Muyo/issues/53): the stated public
-surface, a shader-source provider, and declaring errors that name the entity).
+driver + validation-layer pairing ([Muyo #72](https://github.com/v3c70r/Muyo/issues/72)); the library
+edge still does not propagate the SDK's Vulkan include directory (F17); the descriptor-heap defaults
+are still frame-sized (F19); the graph's resolver is const, so host upload needs a cast (F20); and the
+package does not carry the validation opt-in helper (F22). F21 corrects the changelog's suggestion
+that a compute-only consumer link the renderer.
