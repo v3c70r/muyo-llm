@@ -13,6 +13,12 @@ leak:nptl/pthread_once.c
 # the one that has to run there.
 leak:amdvlk64.so
 
+# The NVIDIA driver reaches libdbus (dbus_bus_register) and libdrm through dlopen during instance
+# creation and leaves their process-lifetime state allocated. The reports have no project frames;
+# module-scoped, like Muyo's san.supp entries for the same drivers (#202).
+leak:libdbus-1.so
+leak:libdrm.so.2
+
 # The Vulkan loader dlopen()s the ICD from a library constructor and never unloads it, so
 # its allocations outlive main() by design. The stack is `<unknown module>` <- call_init <-
 # _dl_init; matching call_init suppresses it without hiding a leak in this program.

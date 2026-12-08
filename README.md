@@ -14,12 +14,12 @@ architecture validation first and an inference engine second.
 
 ## Status
 
-**M0 complete.** A headless host (device, allocator, resource and descriptor managers, no window)
+**M0 complete.** A headless host (device, allocator, resource manager, descriptor heap, no window)
 runs one graph-owned storage buffer through a compute node and verifies the result on the host:
 
 ```
 $ cd build && ./muyo_llm --smoke
-[device] AMD Radeon Graphics (Vulkan 1.4.313), dedicated compute family present
+[device] llvmpipe (LLVM 21.1.8, 256 bits) (Vulkan 1.4.354), single queue family
 [device] cooperative matrix: available
 [graph] execution order: SmokeFill
 [smoke] OK: 1024 elements written by the compute node and verified on the host
@@ -163,37 +163,77 @@ long-running consumer the declaration-level DOT is the thing to read.
 ## Build
 
 Muyo is embedded as a submodule; a development checkout can be substituted with
-`-DMUYO_SOURCE_DIR`. The Vulkan SDK must be on the environment, and configure needs network (VMA is
-fetched).
+`-DMUYO_SOURCE_DIR`. The Vulkan SDK (1.4.363 or newer) must be on the environment - **source its
+`setup-env.sh`**, not just install it - because the graph is descriptor-heap-only: the headers must
+define `VK_EXT_descriptor_heap`, `glslc` must accept `GL_EXT_descriptor_heap`, and running needs the
+SDK's loader and validation layers (an older loader rejects the heap structures). Configure also
+needs network (VMA is fetched).
 
 ```bash
+source "$VULKAN_SDK/setup-env.sh"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMUYO_SOURCE_DIR=/path/to/Muyo
 cmake --build build --target muyo_llm -j"$(nproc)"
 cd build && ./muyo_llm --smoke        # the graph loads shaders relative to the working directory
 ```
+
+A device must expose `VK_EXT_descriptor_heap` and `VK_KHR_shader_untyped_pointers`; `HeadlessContext`
+requests both and fails at creation with the missing extension named. llvmpipe exposes them and is
+what the checks below run on.
 
 `scripts/sanity.sh` runs the format check and the build + smoke; `scripts/sanity.sh sanitize` adds
 ASan/UBSan.
 
 ## Upstream state
 
-**Validated against Muyo `f3ecbf1`** ("RenderGraph: draw an execution as lanes, with the geometry
-tested and the drawing thin"). Rebuilt and re-ran `scripts/sanity.sh` (all 12 modes, validation on)
-and `scripts/verify-forward.sh` (greedy tokens + token ids vs llama.cpp) with no compile error, no
-deprecation warning and no named runtime failure.
+**Validated against Muyo `2895de6`** ("docs: post-split sync of roadmap, README, baseline and
+process refs"). Rebuilt and re-ran `scripts/sanity.sh` (all 12 modes, validation on) and
+`scripts/sanity.sh sanitize` with no compile error and no named runtime failure. `--embed
+testdata/stories260K.gguf 5`, `--model`, and the static `MUYO_RG_DOT` export of the 0.5B graph also
+pass. `scripts/verify-forward.sh` is **not** green here: the 0.5B model's embedding tensor is 272 MB
+and this machine's llvmpipe reports `maxStorageBufferRange = 128 MB`, so the descriptor write is
+rejected. The same run fails identically on the previous pin (`b7ce1fe`), so it is a device limit,
+not the migration; it is recorded as F18.
 
-Since the previously recorded pin `fe40dd3` (37 commits), the consumer-relevant change is **#16's
-transient aliasing** (`36d8ab2` … `9ef01ac`, with lifetime enforcement in `27eb53e`) — a graph-owned
-transient is no longer a resource-manager resource (`ResolveResource` is the lookup) and its content
-is valid only from its first write within one execution, so every resource whose content comes from
-the host or is read back by the host is now `Persistent`. The finding, and the evidence that the
-aliasing works on the real workload, is `docs/Findings.md` F14. Upstream also landed the descriptor
-work (#107/#108/#109), a large set of `Build()` declaration checks (#126/#128/#129/#131/#136/#138/
-#140/#143/#147), barrier derivation from the uses (#12, #160), `HOST_WRITE` as a declaration (#152),
-the execution trace and lane view (#165/#166/#168), `#55`'s `Build()` diagnostics, the lavapipe CI
-gate (#22), and the renderer's present path. None of it broke this consumer.
+All of the checks above ran on **llvmpipe**, which is the only device this session enumerates. The
+sandbox cannot open `/dev/dri/renderD128` (EACCES), so RADV fails enumeration and the installed
+AMDVLK builds fail `vkCreateInstance`; the physical-driver matrix - descriptor heap versus
+cooperative matrix - is therefore unresolved here and is recorded as F23.
 
-The consumer report for the aliasing row was
+No device in this sandbox ran the whole model: the reviewer's RTX 3090 ran `--forward` at this head
+and it produced wrong, nondeterministic tokens, as it does at `main`; F24 records the evidence and
+the apparent read-before-write on layer 4. The 12 small modes therefore verify the migration, and the
+M4 decode path does not: Muyo [#283](https://github.com/v3c70r/Muyo/issues/283)'s build/allocator
+boxes are delivered, its "run the decode test" box is not.
+
+Since the previous pin `b7ce1fe` (36 commits), the consumer-relevant change is the **repository
+split (#318) and the graph-owned resource boundary (#272)**. This repository no longer links
+`muyo`: the engine target, `RenderResourceManager`, `BufferResource`, `DescriptorManager`,
+`SamplerManager`, the engine's third-party stack and the `Shaders` target are gone, and the shader
+corpus and assets moved to [muyo-renderer](https://github.com/v3c70r/muyo-renderer). `muyo_rg` links
+`muyo_device` PUBLIC, so those two are the whole library edge; validation is the host's choice since
+#58/#277, and this repo opts in by linking Muyo's development-only `muyo_debug` and calling
+`InitializeDeviceWithValidation`. The graph's allocator is now the injected
+`RenderGraphServices::resourceAllocator` (`muyo_device`'s `VkGraphResourceAllocator`), and host
+upload/readback goes through `RenderGraphBuilder::ResolveResource` and `IGraphBuffer`
+(`src/GraphBuffers.h`). The same window added the installable package and `0.1.0` version (#73,
+#87), the shader-source provider (#292) and shared pipeline/shader caches (#17), none of which this
+consumer needs yet. The migration and validation findings are F20-F26 in `docs/Findings.md`; the shader workarounds from the
+previous pin remain the capability strip in `tools/strip_nonuniform_capability.py`, the explicit
+`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` on every buffer, and the model-sized
+`DescriptorHeapService::Config` in `HeadlessContext`.
+
+The previous pin, `b7ce1fe`, was the descriptor-heap B2 reconciliation: the graph path had no
+descriptor sets, layouts, pools or pipeline layout, and every dispatched shader indexed a
+`layout(descriptor_heap)` array with words the node supplied through `ctx.PushData`. The migration
+to that path, and the findings it produced (F15-F19), are the previous pass's record.
+
+The previous pin `64947cd` was the ThreadSanitizer scoped-sanity change (`0a9bd55` in master).
+The pin before it, `f3ecbf1`, landed **#16's transient aliasing** (`36d8ab2` … `9ef01ac`, with
+lifetime enforcement in `27eb53e`) — a graph-owned transient is no longer a resource-manager resource
+(`ResolveResource` is the lookup) and its content is valid only from its first write within one
+execution, so every resource whose content comes from the host or is read back by the host is now
+`Persistent`. The finding, and the evidence that the aliasing works on the real workload, is
+`docs/Findings.md` F14. The consumer report for the aliasing row was
 [PR #114](https://github.com/v3c70r/Muyo/pull/114) (merged `33e9346`).
 
 The previous pin, `fe40dd3`, added the injected graph services (`0294326`, the injection slice of
@@ -207,8 +247,10 @@ The gaps that blocked M0 and M1 in the plan have closed:
   `add_subdirectory(<Muyo>)` plus `target_link_libraries(... muyo_rg)` configures and builds.
 - **Specialization constants** — [Muyo #62](https://github.com/v3c70r/Muyo/issues/62), [PR #66](https://github.com/v3c70r/Muyo/pull/66).
 - **Cooperative-matrix enablement** — [Muyo #63](https://github.com/v3c70r/Muyo/issues/63), PR #71.
-  On this machine it is available through **AMDVLK** (11 property sets, `F16/F16->F32` 16x16x16), not
-  through the default RADV driver; AMDVLK is opt-in via `VK_DRIVER_FILES`.
+  The consumer only queries it (`src/main.cpp:89`), never enables it; llvmpipe reports it available.
+  The M0 survey found it on **AMDVLK** (11 property sets, `F16/F16->F32` 16x16x16) and not on RADV,
+  while the graph now requires descriptor heap, so no single physical driver here exercises both;
+  the device matrix is F23.
 - **Static resource byte range** — [Muyo #81](https://github.com/v3c70r/Muyo/issues/81) landed as
   [PR #82](https://github.com/v3c70r/Muyo/pull/82) (`a8c4b55`): a resource use may declare a byte
   `offset`/`size`. This is the weight-slicing primitive; the KV append turned out not to need it.
@@ -217,7 +259,13 @@ The gaps that blocked M0 and M1 in the plan have closed:
 to *holds* for this consumer in [PR #89](https://github.com/v3c70r/Muyo/pull/89)
 ([issue #88](https://github.com/v3c70r/Muyo/issues/88)).
 
-Open, and not blocking M0/M4: reading the cooperative-matrix property sets can crash under one
-driver + validation-layer pairing ([Muyo #72](https://github.com/v3c70r/Muyo/issues/72)), and the
-rest of the library boundary ([Muyo #53](https://github.com/v3c70r/Muyo/issues/53): the stated public
-surface, a shader-source provider, and declaring errors that name the entity).
+Open, and not blocking M0/M1: reading the cooperative-matrix property sets can crash under one
+driver + validation-layer pairing ([Muyo #72](https://github.com/v3c70r/Muyo/issues/72)); the library
+edge still does not propagate the SDK's Vulkan include directory (F17, [#338](https://github.com/v3c70r/Muyo/issues/338));
+the descriptor-heap defaults are still frame-sized (F19, [#340](https://github.com/v3c70r/Muyo/issues/340));
+the graph's resolver is const, so host upload needs a cast (F20, [#341](https://github.com/v3c70r/Muyo/issues/341));
+and the package does not carry the validation opt-in helper (F22, [#343](https://github.com/v3c70r/Muyo/issues/343)).
+F21 ([#342](https://github.com/v3c70r/Muyo/issues/342)) corrects the changelog's suggestion that a compute-only
+consumer link the renderer. F23 is the heap/cooperative-matrix device matrix; F24 ([#344](https://github.com/v3c70r/Muyo/issues/344))
+is the whole-model decode failure, which blocks the M4 result rather than these modes; F25/F26 record
+the vendored-shader port and the sanitize-gate fixes.
