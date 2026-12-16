@@ -14,12 +14,11 @@
 #include "RenderGraph/RenderGraphNodeContext.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -103,13 +102,13 @@ int RunKvCache()
     uint32_t position = 0;  ///< Updated between executions; read by the record-time callbacks.
 
     RenderGraphBuilder builder(GraphServices());
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     const auto buffer = [&](uint32_t count, uint32_t stride, VkBufferUsageFlags usage, ResourceLifetime lifetime)
     {
         return BufferResourceDesc{.count = count,
                                   .stride = stride,
                                   .usage = usage,
-                                  .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                  .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                   .lifetime = lifetime};
     };
 

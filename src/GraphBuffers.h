@@ -8,10 +8,9 @@ namespace muyo_llm
 {
 /// Resolve a graph handle to the mutable buffer interface the host uploads to and reads back from.
 ///
-/// Muyo's graph owns allocation policy and returns `const IGraphResource*` from `ResolveResource`
-/// (#272), while `IGraphBuffer::Map` / `SetData` are the host's write/read path. The object is not
-/// actually const - the allocator created it mutable and the graph only exposes it through a
-/// const-qualified lookup - so the cast is sound once the kind check has established the type.
+/// `ResolveResource` returns a mutable `IGraphResource*` as of Muyo #341, so `IGraphBuffer::Map` and
+/// `SetData` are called directly. This helper only performs the kind check and downcast; the graph
+/// owns the allocation policy, the allocator owns the object, and the host only borrows it.
 ///
 /// This replaces the engine `RenderResourceManager::GetResource<BufferResource>` lookup the consumer
 /// used before the engine target was removed (#318). A null result means the handle names nothing the
@@ -22,11 +21,11 @@ namespace muyo_llm
 inline Muyo::RenderGraph::IGraphBuffer* ResolveBuffer(Muyo::RenderGraph::RenderGraphBuilder& builder,
                                                       const Muyo::RenderGraph::ResourceHandle& handle)
 {
-    const Muyo::RenderGraph::IGraphResource* resource = builder.ResolveResource(handle);
+    Muyo::RenderGraph::IGraphResource* resource = builder.ResolveResource(handle);
     if (resource == nullptr || resource->GetResourceKind() != Muyo::RenderGraph::ResourceKind::BUFFER)
     {
         return nullptr;
     }
-    return const_cast<Muyo::RenderGraph::IGraphBuffer*>(static_cast<const Muyo::RenderGraph::IGraphBuffer*>(resource));
+    return static_cast<Muyo::RenderGraph::IGraphBuffer*>(resource);
 }
 }  // namespace muyo_llm

@@ -17,12 +17,11 @@
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -81,21 +80,21 @@ int RunEmbedding(const std::string& path, int32_t token)
     }
 
     RenderGraphBuilder builder(GraphServices());
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     builder.AddResource("TokenEmbedding", BufferResourceDesc{.count = static_cast<uint64_t>(vocabSize) * embeddingDim,
                                                              .stride = sizeof(float),
                                                              .usage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                             .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                             .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                                              .lifetime = ResourceLifetime::Persistent});
     builder.AddResource("TokenIndex", BufferResourceDesc{.count = 1,
                                                          .stride = sizeof(int32_t),
                                                          .usage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                         .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                         .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                                          .lifetime = ResourceLifetime::Persistent});
     builder.AddResource("TokenVector", BufferResourceDesc{.count = embeddingDim,
                                                           .stride = sizeof(float),
                                                           .usage = storage,
-                                                          .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                          .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                                           .lifetime = ResourceLifetime::Persistent});
 
     const auto use = [](const char* handle, ResourceIOType io, uint32_t /*bindingSlot*/)

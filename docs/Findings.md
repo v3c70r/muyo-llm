@@ -27,6 +27,12 @@ These are as important as the gaps, because they are the guarantees `docs/Consum
   resource allocator, descriptor heap, then a graph-owned storage buffer written by a compute node
   and read back on the host. No surface, no swapchain, no frame. Evidence: `muyo_llm --smoke` →
   `[smoke] OK`.
+- **Device, allocator and descriptor injection now hold without a global.** Muyo #324 removed
+  `GetRenderDevice()`/`GetMemoryAllocator()`; `HeadlessContext` owns one `VkRenderDevice`, one
+  `VkMemoryAllocator`, one `VkGraphResourceAllocator` and one `DescriptorHeapService`, and passes
+  them through `RenderGraphServices`. The whole consumer builds and runs with no GPU global, which
+  closes the consumer half of Muyo #383. Evidence: `scripts/sanity.sh` at `d636ee7`; the build has no
+  `GetRenderDevice`/`GetMemoryAllocator` reference.
 - **The #318 split still leaves a compute-only consumer buildable without the renderer.** After
   the engine target and its resource manager were deleted, `muyo_rg` + `muyo_device` are the whole
   link edge; `VkGraphResourceAllocator` and `RenderGraphBuilder::ResolveResource` cover allocation
@@ -382,7 +388,7 @@ driven that way. The graph did not have to grow an API for it.
 
 **Filed as:** [#336](https://github.com/v3c70r/Muyo/issues/336).
 
-**A, confirmed, worked around.** Against Muyo `b7ce1fe`, `--smoke` aborts in `vkCreateShaderModule`:
+**A, resolved** — fixed by Muyo `388cfed` (#336). Against Muyo `b7ce1fe`, `--smoke` failed in `vkCreateShaderModule`:
 
 ```
 SPIR-V Capability StorageBufferArrayNonUniformIndexing was declared, but one of the following
@@ -397,10 +403,12 @@ cannot add it: the `VkPhysicalDeviceVulkan12Features` struct is already in the c
 reach a resource through a function-local `.Handle()`, which emits neither capability, so its tests
 do not exercise the GLSL path.
 
-The index in this consumer is one word of push data, identical for every invocation, so the
-non-uniform semantics the capability promises are not used. `tools/strip_nonuniform_capability.py`
-removes the two capability lines after `glslc`; `spirv-val --target-env vulkan1.4` accepts the
-result and all 12 modes pass (`scripts/sanity.sh`). Evidence: `muyo_llm --smoke`.
+The workaround was a build-time capability strip; the fix makes it unnecessary. `388cfed` enables the
+Vulkan 1.2 array-indexing features the heap admits when the device reports them (5/5 on llvmpipe),
+re-verifies them before `vkCreateDevice`, and prints `descriptor heap enabled; heap array-indexing
+N/5 features enabled` (naming any unsupported). This consumer removed
+`tools/strip_nonuniform_capability.py`, the `spirv-dis`/`spirv-as`/Python build dependency and the
+extra nonuniform capability plumbing; the 12 modes pass on the raw glslc output.
 
 Upstream: enable `shaderStorageBufferArrayNonUniformIndexing` (and the other array-indexing features
 the heap permits) at device creation, or state that a GLSL heap client may only use constant
@@ -410,8 +418,9 @@ indices. The Slang path is not a substitute for GLSL clients.
 
 **Filed as:** [#337](https://github.com/v3c70r/Muyo/issues/337).
 
-**C, confirmed, worked around.** A graph-owned buffer declared with `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT`
-only, then bound by a node, aborts at `Build()` when the heap service calls `vkGetBufferDeviceAddress`:
+**C, resolved** — fixed by Muyo `388cfed` (#337). A graph-owned buffer declared with
+`VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` only, then bound by a node, aborted at `Build()` when the heap
+service called `vkGetBufferDeviceAddress`:
 
 ```
 pInfo->buffer (VkBuffer ...) was created with VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT but requires
@@ -419,17 +428,17 @@ VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT.
 ```
 
 The design note says buffers placed in the resource heap need the bit
-(`docs/DescriptorHeap-Bindless-Design.md:379`); `AddResource`/`ImportResource` do not OR it in, and
-the failure names the buffer only as a handle. Every buffer declaration in this repo now carries the
-bit (15 sites in `src/`). Upstream: add it to the allocation usage when the heap will bind the
-resource, or reject the declaration at `Build()` naming the resource and the missing usage. Note the
-same requirement applies to imported buffers, where the graph cannot change the usage at all.
+(`docs/DescriptorHeap-Bindless-Design.md:379`); `AddResource`/`ImportResource` did not OR it in, and
+the failure named the buffer only as a handle. `388cfed` adds the bit to graph-owned buffers the heap
+binds and rejects an imported buffer without it, naming the resource and the missing usage. This
+consumer removed the explicit `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` from its 15 buffer
+declarations and relies on the graph; all modes pass.
 
 ## F17 — `muyo_rg` does not propagate the Vulkan include directory to an embedder
 
 **Filed as:** [#338](https://github.com/v3c70r/Muyo/issues/338).
 
-**A, confirmed, worked around.** With the 1.4.363 SDK on `CMAKE_PREFIX_PATH`, Muyo's own targets
+**A, resolved** — fixed by Muyo `49589d4` (#338). With the 1.4.363 SDK on `CMAKE_PREFIX_PATH`, Muyo's own targets
 compile against the SDK headers, but the consumer's translation units still resolve
 `<vulkan/vulkan.h>` from `/usr/include` (1.4.313) and fail on every descriptor-heap type
 (`PFN_vkCmdPushDataEXT`, `VkPhysicalDeviceDescriptorHeapPropertiesEXT`, ...). `find_package(Vulkan)`
@@ -437,17 +446,18 @@ resolves the SDK, but `target_link_libraries(muyo_llm PRIVATE muyo_rg)` carries 
 `${Vulkan_INCLUDE_DIRS}` nor a version floor, although Muyo's public headers include
 `<vulkan/vulkan.h>`.
 
-Workaround: the consumer adds `${Vulkan_INCLUDE_DIRS}` and a configure-time compile check that fails
-with a named message. Upstream: make the Vulkan headers a PUBLIC usage requirement of `muyo_rg`/
-`muyo_device`, or state the version floor in the embed instructions. The shader build has the same shape:
-a distribution `glslc` accepts the command line but not `GL_EXT_descriptor_heap`, so the consumer
-prefers the SDK's `glslc` (CMakeLists.txt).
+The consumer added `${Vulkan_INCLUDE_DIRS}` and a configure-time compile check as a workaround;
+`49589d4` makes the SDK's Vulkan include directory a PUBLIC usage requirement of `muyo_device`
+(and `muyo_rg` inherits it). The consumer removed both, and the build still resolves the SDK
+headers. The shader build keeps the SDK's `glslc`.
 
 ## F18 — a descriptor range larger than `maxStorageBufferRange` is rejected, and `--forward` hits it on llvmpipe
 
 **Filed as:** [#339](https://github.com/v3c70r/Muyo/issues/339).
 
-**C, pre-existing, device-limited.** `--forward testdata/qwen2.5-0.5b-instruct-fp16.gguf` binds the
+**C, diagnosed upstream, device-limited.** Muyo `388cfed` (#339) validates heap buffer ranges at
+`Build()` against the declared size, offset alignment and `maxStorageBufferRange`/`maxUniformBufferRange`,
+naming the node, resource, size and limit; it does not clamp or split. `--forward testdata/qwen2.5-0.5b-instruct-fp16.gguf` binds the
 272,269,312-byte embedding tensor as one storage-buffer descriptor. llvmpipe reports
 `maxStorageBufferRange = 134,217,728`, so validation aborts:
 
@@ -467,7 +477,10 @@ split at the limit is the model-side fix.
 
 **Filed as:** [#340](https://github.com/v3c70r/Muyo/issues/340).
 
-**C, confirmed, worked around.** The full-model forward (`--forward … -i -n 64`) aborts at `Build()`
+**C, resolved for diagnostics; the host still chooses the capacity.** Muyo `388cfed` (#340) makes
+the static/ring exhaustion errors name the region, needed count and configured capacity, preflights
+both at `Build()` and adds `DescriptorHeapService::GetConfig()`. The previous full-model forward
+(`--forward … -i -n 64`) aborted at `Build()` on RADV because
 on RADV:
 
 ```
@@ -496,11 +509,11 @@ the RADV report is the evidence for F19.
 
 **Filed as:** [#341](https://github.com/v3c70r/Muyo/issues/341).
 
-**A, confirmed, worked around.** `RenderGraphBuilder::ResolveResource` returns a
-`const IGraphResource*`, but the host's only upload/readback interface is on `IGraphBuffer`:
-`SetData`, `Map` and `Unmap` are non-const. A consumer therefore has to check
-`GetResourceKind()` and then `const_cast` before it can upload weights or read back a result. All 48
-`ResolveBuffer` call sites in this repo go through `src/GraphBuffers.h`, which does exactly that once.
+**A, resolved** — fixed by Muyo `514cd43` (#341). `RenderGraphBuilder::ResolveResource` now returns
+a mutable `IGraphResource*`, and `ImportResource` takes a mutable pointer too. The 48 `ResolveBuffer`
+sites still go through `src/GraphBuffers.h`, which now only checks `GetResourceKind()` and downcasts;
+the `const_cast` is gone. Original text: `ResolveResource` returned `const IGraphResource*` while
+`IGraphBuffer::SetData`/`Map`/`Unmap` are non-const, so the host had to cast constness away.
 
 The object is not actually const - the allocator created it mutable and the graph only exposes it
 through a const-qualified lookup - so the cast is sound, but it is a property a consumer has to know
@@ -514,7 +527,7 @@ a cast.
 
 **Filed as:** [#342](https://github.com/v3c70r/Muyo/issues/342).
 
-**A, confirmed — documentation, not code.** The `0.1.0` changelog's `Removed` entry says "A
+**A, resolved** — fixed by Muyo `49589d4` (#342). The `0.1.0` changelog's `Removed` entry said "A
 first-party consumer that linked `muyo` (`muyo-llm`) has to link the renderer repository's target
 instead." This consumer did not, and should not: `muyo_rg` + `muyo_device` +
 `VkGraphResourceAllocator` + `ResolveResource` cover every engine use it had (allocation, host
@@ -532,7 +545,7 @@ notification a third-party consumer reads first, so a wrong default there is exp
 
 **Filed as:** [#343](https://github.com/v3c70r/Muyo/issues/343).
 
-**C, confirmed, worked around.** Muyo #58/#277 made validation host policy and moved
+**C, resolved in the package documentation** — Muyo `49589d4` (#343). Muyo #58/#277 made validation host policy and moved
 `InitializeDeviceWithValidation` into `src/Debug/Validation.{h,cpp}`, which `muyo_debug` owns. The
 target's CMake comment says it is "deliberately not installed or exported: nothing here is a
 consumer-facing guarantee." An embed that takes Muyo as a subdirectory can link it - this repo does,
@@ -540,67 +553,44 @@ and keeps the previous abort-on-validation-error behaviour - but a consumer of t
 `Muyo::muyo_rg` package cannot: the helper, its layer list and its abort callback are not in the
 package, so opting in means reimplementing them.
 
-This is the packaging half of #73, not a regression of #58: the policy is correctly the host's. It
-is still a finding because the package is the delivery path for a consumer who is not a submodule
-embed, and "diagnostics are the host's opt-in" then also means "and the host writes the opt-in".
-Upstream: install a small host-policy helper next to the package, or state the opt-in code in the
-package documentation so it is copied rather than invented.
+This was the packaging half of #73, not a regression of #58: the policy is correctly the host's.
+`49589d4` resolved it by documenting the copyable `Initialize` + `InitializeDebugMessenger` lines in
+`docs/RenderDevice.md` instead of installing a helper target. This consumer still links the
+development-only `muyo_debug` target (it is a submodule host) for `InitializeDeviceWithValidation`.
 
-## F23 — no physical driver here exercises both the descriptor-heap path and cooperative matrix
+## F23 — the sandbox's device matrix cannot exercise both, but a review host can
 
-**Covered by:** [#72](https://github.com/v3c70r/Muyo/issues/72) (cooperative-matrix shape query) and [#283](https://github.com/v3c70r/Muyo/issues/283) (the consumer migration this device matrix serves); no separate issue, because it is an environment constraint rather than a library defect.
+**A/C, confirmed as an environment constraint, resolved by a second review host.** Muyo B1b makes
+`VK_EXT_descriptor_heap` + `descriptorHeap` a hard requirement for every GPU node; there is no
+descriptor-set fallback. The M0 device survey found cooperative matrix on AMDVLK (11 property sets)
+and not on RADV, which suggested no physical driver could run both halves of the plan's compute
+story.
 
-**A/C, confirmed as an environment constraint, open.** Muyo B1b makes `VK_EXT_descriptor_heap` +
-`descriptorHeap` a hard requirement for every GPU node; there is no descriptor-set fallback. The M0
-device survey found cooperative matrix on AMDVLK (11 property sets) and not on RADV. If AMDVLK also
-lacks `VK_EXT_descriptor_heap` - the premise of this finding - then no physical driver on this host
-can run both halves of the plan's compute story, and the checks in this PR do not test the
-combination:
+That suggestion was superseded: the round-2 review host (`qgu-mini-builder`, AMD Radeon 740M /
+RADV PHOENIX2, Vulkan 1.4.363, Mesa 26.3.1) reports **descriptor heap enabled and cooperative
+matrix available** and ran the 12 modes and the whole-model forward. This sandbox still cannot reach
+a physical device: it cannot open `/dev/dri/renderD128` (EACCES), so RADV fails enumeration and the
+installed AMDVLK builds fail `vkCreateInstance`; only llvmpipe (which also exposes both extensions)
+enumerates. The M0 AMDVLK/RADV contradiction was therefore a particular RDNA2 RADV device, not a
+limitation of the heap path.
 
-- This session's sandbox cannot open the render node:
+The current 12 modes only query cooperative matrix (`src/main.cpp:89`), and no shader is compiled
+with `COOPMAT`; the M2 coopmat GEMM can be validated on the PHOENIX2 host, while llvmpipe remains
+the sandbox fallback and is not a performance/feature substitute. `--forward` still stops on
+llvmpipe at F18.
 
-  ```
-  $ python3 -c 'import os; os.open("/dev/dri/renderD128", os.O_RDWR)'
-  PermissionError: [Errno 13] Permission denied: '/dev/dri/renderD128'
-  ```
-
-  RADV therefore fails enumeration with `radv_physical_device.c:2534 Could not open device
-  /dev/dri/renderD128: Permission denied (VK_ERROR_INCOMPATIBLE_DRIVER)`, and the installed AMDVLK
-  builds (2025.Q2.1 from `/etc/vulkan/icd.d/amd_icd64.json`, and the 2026 build under the Radeon
-  Developer Tool Suite) fail `vkCreateInstance` with `ERROR_INCOMPATIBLE_DRIVER`.
-- The only enumerated device is llvmpipe, and it exposes both:
-
-  ```
-  VK_EXT_descriptor_heap        : extension revision 1
-  VK_KHR_cooperative_matrix     : extension revision 2
-  VK_KHR_shader_untyped_pointers: extension revision 1
-  ```
-
-  All 12 modes and the sanitizer run passed there. That proves the heap path on a software driver;
-  it is not hardware validation, and the coopmat property sets are reported for a kernel this
-  consumer does not dispatch.
-- The consumer's cooperative-matrix dependency is currently only a query:
-  `src/main.cpp:89` prints `IsCooperativeMatrixSupported()`, and `HeadlessContext::CreateDevice`
-  requests only the two heap extensions. No shader is compiled with `COOPMAT`, so RADV's missing
-  cooperative matrix is not a blocker for the current 12 modes - only the descriptor heap is.
-- The contradiction becomes real with the M2 coopmat GEMM: that path needs a device exposing both.
-  Options are a non-coopmat fallback (the F32/F16 GEMV path already exists), running the coopmat
-  validation on a host whose physical driver exposes both, or treating the heap requirement as
-  device-class-stated rather than universal. llvmpipe cannot stand in for the feature/performance
-  claim, and `--forward` already stops there at F18.
-
-Confidence: the llvmpipe extensions and the sandbox denial are confirmed; RADV's lack of
-cooperative matrix is inherited from the M0 survey and not re-measured; AMDVLK's lack of descriptor
-heap is the reported premise and is **not** reproducible in this sandbox, which cannot start the
-driver. Upstream: Muyo could state the device class its heap path requires, and (for this consumer's
-sake) keep the cooperative-matrix gap #72 separate from it rather than implying one driver covers
-both. Consumer-side: keep the fallback and record which driver produced any coopmat result.
+Confidence: the PHOENIX2 capabilities are the review host's report; llvmpipe's extensions and the
+sandbox denial are confirmed. Covered by [#72](https://github.com/v3c70r/Muyo/issues/72) and
+[#283](https://github.com/v3c70r/Muyo/issues/283); no separate issue, because the remaining limit
+is this sandbox's device access rather than a library defect.
 
 ## F24 — `--forward` is wrong on the RTX 3090 and may read a producer before its write lands
 
 **Filed as:** [#344](https://github.com/v3c70r/Muyo/issues/344).
 
-**A, confirmed on the reviewer host, needs runtime validation on a second device.** The whole-model
+**A, resolved upstream** — Muyo `3ec8198` (#344) keeps every reader in the barrier state and orders
+each reader after a pending write; the fix was verified on the RADV PHOENIX2 and RTX 3090 review
+hosts, and #344 is closed. The whole-model
 decode is the M4 deliverable, and at head `79ba72d` it produces wrong, nondeterministic tokens there;
 `main` fails the same way, so it is pre-existing rather than a migration regression.
 
@@ -668,3 +658,30 @@ newer llama.cpp and drop the local port when upstream supports the extension.
 Resolved: the flag is added; `san.supp` gains `leak:libdbus-1.so` and `leak:libdrm.so.2`; a
 planted-overflow probe now exits non-zero. The 3090 run could not be repeated here (the sandbox
 blocks `/dev/dri`, F23), so the PR's sanitize row is llvmpipe-only and says so.
+
+## F27 — the sanitize gate's leak half is per-driver, and the suppressions were too narrow
+
+**C, confirmed, resolved in this branch.** Muyo's round-2 review ran the sanitize build on an AMD
+Radeon 740M (RADV PHOENIX2) and found `scripts/sanity.sh sanitize` still exiting 1 at `--smoke`:
+256 B / 2 allocations, `<unknown module>` frames under the loader's
+`setup_loader_term_phys_devs` / a driver `pthread_once`, no project frames. The two module-scoped
+`libdbus`/`libdrm` entries added for the NVIDIA host cannot match an unknown module, and Muyo's
+`san.supp` carries loader-frame entries the consumer lacked. The same failure shape exists at the
+base pin, so it is a driver/loader environment limit rather than the migration.
+
+Resolved consumer-side by adding the loader-scoped entries (`loader_open_layer_file`,
+`loader_platform_open_library`, `setup_loader_term_phys_devs`, `loader_scanned_icd_add`) that Muyo
+uses for the same report. The UB half is device-independent after F26; the leak half remains a
+per-driver report, and the row names the device when it is red. This is N1 from the PR #2 round-2
+review.
+
+## F28 — `sanity.sh format` passed vacuously when the formatter failed
+
+**C, confirmed, resolved in this branch.** `cmd_format` ran
+`out="$(... | clang-format-diff -p1)"` and tested only whether `out` was non-empty; it never read the
+pipeline's exit status. With a broken `clang-format-18` (missing `libLLVM` on the loader path), the
+formatter printed a loader error and the script printed `format OK`. A broken formatter is not a
+clean diff.
+
+Resolved by capturing the exit status and failing with `formatter failed (exit N)`. This is N2 from
+the PR #2 round-2 review; the format check now has teeth on both a non-empty diff and a failed tool.

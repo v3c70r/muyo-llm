@@ -17,12 +17,11 @@
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -297,14 +296,14 @@ int RunTransformerLayer()
     }
 
     RenderGraphBuilder builder(GraphServices());
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     const VkBufferUsageFlags inputUsage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     const auto buffer = [](uint32_t count, VkBufferUsageFlags usage)
     {
         return BufferResourceDesc{.count = count,
                                   .stride = sizeof(float),
                                   .usage = usage,
-                                  .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                  .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                   .lifetime = ResourceLifetime::Persistent};
     };
     const auto addInput = [&](const char* name, uint32_t count)
@@ -325,7 +324,7 @@ int RunTransformerLayer()
     builder.AddResource("RopePositions", BufferResourceDesc{.count = 1,
                                                             .stride = sizeof(int32_t),
                                                             .usage = inputUsage,
-                                                            .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                            .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                                             .lifetime = ResourceLifetime::Persistent});
 
     addOutput("Xn", K_HIDDEN);

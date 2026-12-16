@@ -39,12 +39,11 @@
 #include "Tokenize.h"
 #include "TransformerLayer.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -76,8 +75,8 @@ constexpr uint32_t ExpectedValue(uint32_t index) { return index * 3u + 1u; }
 void PrintDevice()
 {
     VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(GetRenderDevice()->GetPhysicalDevice(), &properties);
-    const bool bDedicatedCompute = GetRenderDevice()->IsComputeQueueDedicated();
+    vkGetPhysicalDeviceProperties(muyo_llm::RenderDeviceHandle()->GetPhysicalDevice(), &properties);
+    const bool bDedicatedCompute = muyo_llm::RenderDeviceHandle()->IsComputeQueueDedicated();
     std::printf("[device] %s (Vulkan %u.%u.%u), %s\n", properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion),
                 VK_VERSION_MINOR(properties.apiVersion), VK_VERSION_PATCH(properties.apiVersion),
                 bDedicatedCompute ? "dedicated compute family present"
@@ -86,7 +85,7 @@ void PrintDevice()
     // Say it explicitly: this is a compute-only consumer, and whether the graph treats that as a
     // first-class profile is one of the things it exists to find out.
     std::printf("[device] cooperative matrix: %s\n",
-                GetRenderDevice()->IsCooperativeMatrixSupported() ? "available" : "not available");
+                muyo_llm::RenderDeviceHandle()->IsCooperativeMatrixSupported() ? "available" : "not available");
 }
 
 /// Build, run and verify the smoke graph.
@@ -102,9 +101,8 @@ int RunSmoke()
     // different lifetime and a different thing to get wrong.
     builder.AddResource("SmokeValues", BufferResourceDesc{.count = K_ELEMENT_COUNT,
                                                           .stride = sizeof(uint32_t),
-                                                          .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                                   VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                                                          .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                          .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                                          .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                                           .lifetime = ResourceLifetime::Persistent});
 
     RenderGraphNodeCreateInfo fillPass = {

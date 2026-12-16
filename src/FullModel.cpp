@@ -27,12 +27,11 @@
 #include "Sampler.h"
 #include "Tokenizer.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -571,8 +570,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
             builder.AddDependency(from, to);
         };
 
-        const VkBufferUsageFlags storage =
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         // When MUYO_DUMP is set the intermediates are made host-visible so they can be mapped for a
         // comparison; the weights stay device-local either way.
         const bool hostVisible = std::getenv("MUYO_DUMP") != nullptr;
@@ -580,10 +578,8 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
         {
             return BufferResourceDesc{.count = count,
                                       .stride = stride,
-                                      .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                               VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                                               VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                      .memoryProperties = VMA_MEMORY_USAGE_GPU_ONLY,
+                                      .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                      .memoryProperties = GraphMemoryUsage::GpuOnly,
                                       // Host-uploaded once and read by a node for the life of the graph. A transient
                                       // may share a block with another resource whose live range does not overlap
                                       // (#16), and the host upload is not part of any live range, so the content would
@@ -597,7 +593,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
                 .count = count,
                 .stride = stride,
                 .usage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                .memoryProperties = hostVisible ? VMA_MEMORY_USAGE_CPU_TO_GPU : VMA_MEMORY_USAGE_GPU_ONLY,
+                .memoryProperties = hostVisible ? GraphMemoryUsage::CpuToGpu : GraphMemoryUsage::GpuOnly,
                 // Under MUYO_DUMP the intermediates are mapped after Execute() to write them out, and
                 // a graph-owned transient's mapping is only valid inside the node whose use declared
                 // it (#16, executed by Muyo `27eb53e`), so the debug path makes them Persistent.
@@ -608,7 +604,7 @@ int RunFullModel(const std::string& ggufPath, const ForwardOptions& options)
             return BufferResourceDesc{.count = count,
                                       .stride = stride,
                                       .usage = storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                      .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                      .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                       // Set/read from the host around each Execute().
                                       .lifetime = ResourceLifetime::Persistent};
         };

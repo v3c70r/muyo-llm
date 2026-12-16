@@ -185,42 +185,47 @@ ASan/UBSan.
 
 ## Upstream state
 
-**Validated against Muyo `2895de6`** ("docs: post-split sync of roadmap, README, baseline and
-process refs"). Rebuilt and re-ran `scripts/sanity.sh` (all 12 modes, validation on) and
-`scripts/sanity.sh sanitize` with no compile error and no named runtime failure. `--embed
-testdata/stories260K.gguf 5`, `--model`, and the static `MUYO_RG_DOT` export of the 0.5B graph also
-pass. `scripts/verify-forward.sh` is **not** green here: the 0.5B model's embedding tensor is 272 MB
-and this machine's llvmpipe reports `maxStorageBufferRange = 128 MB`, so the descriptor write is
-rejected. The same run fails identically on the previous pin (`b7ce1fe`), so it is a device limit,
-not the migration; it is recorded as F18.
+**Validated against Muyo `d636ee7`** ("device: remove the unused pipeline builders from the public
+header"). Rebuilt and re-ran `scripts/sanity.sh` (format + 12 modes, validation on),
+`scripts/sanity.sh sanitize`, `--embed`, `--model` and the static `MUYO_RG_DOT` export with no
+compile error and no named runtime failure. All of it ran on **llvmpipe**, the only device this
+sandbox enumerates: it cannot open `/dev/dri/renderD128` (EACCES), so RADV and AMDVLK do not start
+(F23). `--forward` still cannot run there: the 272 MB embedding exceeds llvmpipe's 128 MB
+`maxStorageBufferRange` (F18). The upstream barrier fix for F24 (`3ec8198`, #344) was verified on the
+RTX 3090 and RADV PHOENIX2 review hosts, and #344 is closed; this sandbox cannot re-run it.
 
-All of the checks above ran on **llvmpipe**, which is the only device this session enumerates. The
-sandbox cannot open `/dev/dri/renderD128` (EACCES), so RADV fails enumeration and the installed
-AMDVLK builds fail `vkCreateInstance`; the physical-driver matrix - descriptor heap versus
-cooperative matrix - is therefore unresolved here and is recorded as F23.
+Since the previous pin `2895de6` (19 commits), the consumer-relevant changes are:
 
-No device in this sandbox ran the whole model: the reviewer's RTX 3090 ran `--forward` at this head
-and it produced wrong, nondeterministic tokens, as it does at `main`; F24 records the evidence and
-the apparent read-before-write on layer 4. The 12 small modes therefore verify the migration, and the
-M4 decode path does not: Muyo [#283](https://github.com/v3c70r/Muyo/issues/283)'s build/allocator
-boxes are delivered, its "run the decode test" box is not.
+- **#324 retired the device globals.** `GetRenderDevice()`, `GetMemoryAllocator()`,
+  `CreateVkGraphResourceAllocator(device)` and `RenderGraphBuilder(VkRenderDevice*)` are gone. This
+  repository now owns a `VkRenderDevice` and a `VkMemoryAllocator` in `HeadlessContext`, constructs
+  `VkGraphResourceAllocator(device, allocator)` from them, and passes both through
+  `RenderGraphServices`. No GPU global remains. This is the consumer side of Muyo's #383.
+- **#293 removed VMA from the graph's public interface.** Buffer declarations use
+  `RenderGraph::GraphMemoryUsage` (`CpuToGpu`, `GpuOnly`, ...) instead of `VmaMemoryUsage`; the node
+  translation units no longer include `vk_mem_alloc.h`.
+- **#341 made `ResolveResource` mutable.** `src/GraphBuffers.h` lost its `const_cast` and is now a
+  kind check plus downcast.
+- **#336/#337/#339/#340 hardened the heap path.** The device enables the array-indexing features it
+  reports (5/5 on llvmpipe), the graph adds `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` to graph-owned
+  heap buffers and rejects an imported buffer without it, over-limit bindings fail at `Build()` with
+  the resource, size and device limit, and heap exhaustion names the region, needed and configured
+  counts. The F15 capability-strip tool and the explicit device-address bits are removed; the
+  capacity config in `HeadlessContext` stays because the defaults are still frame-sized (F19).
+- **#338/#342/#343 fixed the package and docs.** The SDK's Vulkan include directory is a PUBLIC
+  requirement of `muyo_device`, so the consumer's extra include path and configure-time header guard
+  are gone; the changelog no longer tells a compute-only consumer to link the renderer; the package
+  documents the validation opt-in lines. This submodule host still links `muyo_debug` for
+  `InitializeDeviceWithValidation`.
+- **#344/#367 fixed the multi-reader barrier.** Every reader is now ordered after a pending write.
+  F24 is resolved; the 12 modes and the review-host forward runs pass.
+- **#366/#375/#321/#395** landed the aliased-transient hand-over fix, node-shape validation, restored
+  library tests and removed unused pipeline-builder types. This compute-only consumer does not
+  exercise PSO/graphics paths; its 12 modes pass.
 
-Since the previous pin `b7ce1fe` (36 commits), the consumer-relevant change is the **repository
-split (#318) and the graph-owned resource boundary (#272)**. This repository no longer links
-`muyo`: the engine target, `RenderResourceManager`, `BufferResource`, `DescriptorManager`,
-`SamplerManager`, the engine's third-party stack and the `Shaders` target are gone, and the shader
-corpus and assets moved to [muyo-renderer](https://github.com/v3c70r/muyo-renderer). `muyo_rg` links
-`muyo_device` PUBLIC, so those two are the whole library edge; validation is the host's choice since
-#58/#277, and this repo opts in by linking Muyo's development-only `muyo_debug` and calling
-`InitializeDeviceWithValidation`. The graph's allocator is now the injected
-`RenderGraphServices::resourceAllocator` (`muyo_device`'s `VkGraphResourceAllocator`), and host
-upload/readback goes through `RenderGraphBuilder::ResolveResource` and `IGraphBuffer`
-(`src/GraphBuffers.h`). The same window added the installable package and `0.1.0` version (#73,
-#87), the shader-source provider (#292) and shared pipeline/shader caches (#17), none of which this
-consumer needs yet. The migration and validation findings are F20-F26 in `docs/Findings.md`; the shader workarounds from the
-previous pin remain the capability strip in `tools/strip_nonuniform_capability.py`, the explicit
-`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` on every buffer, and the model-sized
-`DescriptorHeapService::Config` in `HeadlessContext`.
+F15-F22 and F24 are closed in Muyo; `docs/Findings.md` records the resolutions and the issues that
+remain open (F17/F19/F20 are fixed for this consumer, F23 is still the sandbox's device matrix, F25's
+vendored-shader port remains, and F18 is still the llvmpipe limit).
 
 The previous pin, `b7ce1fe`, was the descriptor-heap B2 reconciliation: the graph path had no
 descriptor sets, layouts, pools or pipeline layout, and every dispatched shader indexed a
@@ -249,8 +254,8 @@ The gaps that blocked M0 and M1 in the plan have closed:
 - **Cooperative-matrix enablement** — [Muyo #63](https://github.com/v3c70r/Muyo/issues/63), PR #71.
   The consumer only queries it (`src/main.cpp:89`), never enables it; llvmpipe reports it available.
   The M0 survey found it on **AMDVLK** (11 property sets, `F16/F16->F32` 16x16x16) and not on RADV,
-  while the graph now requires descriptor heap, so no single physical driver here exercises both;
-  the device matrix is F23.
+  while the graph now requires descriptor heap. The round-2 review host's RADV PHOENIX2 exposes
+  both, so the contradiction was device-specific; this sandbox still reaches only llvmpipe (F23).
 - **Static resource byte range** — [Muyo #81](https://github.com/v3c70r/Muyo/issues/81) landed as
   [PR #82](https://github.com/v3c70r/Muyo/pull/82) (`a8c4b55`): a resource use may declare a byte
   `offset`/`size`. This is the weight-slicing primitive; the KV append turned out not to need it.

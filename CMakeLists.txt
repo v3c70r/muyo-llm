@@ -23,22 +23,6 @@ add_subdirectory("${MUYO_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/muyo")
 
 find_package(Vulkan REQUIRED)
 
-# Muyo's graph path is descriptor-heap-only and its public headers use types that only Vulkan
-# headers with VK_EXT_descriptor_heap define (SDK 1.4.363 or newer). Check it here, where the
-# message can name the cause, rather than letting 400 errors in Muyo's headers be the diagnosis.
-include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_INCLUDES ${Vulkan_INCLUDE_DIRS})
-check_cxx_source_compiles(
-    "#include <vulkan/vulkan.h>\nint main() { VkPhysicalDeviceDescriptorHeapPropertiesEXT p{}; return p.sType; }"
-    MUYO_LLM_HAS_DESCRIPTOR_HEAP_HEADERS)
-unset(CMAKE_REQUIRED_INCLUDES)
-if (NOT MUYO_LLM_HAS_DESCRIPTOR_HEAP_HEADERS)
-    message(FATAL_ERROR
-        "The Vulkan headers at ${Vulkan_INCLUDE_DIRS} do not define VK_EXT_descriptor_heap. "
-        "Muyo's graph path needs an SDK with it (1.4.363+): source <sdk>/setup-env.sh, or pass "
-        "-DCMAKE_PREFIX_PATH=<sdk> -DVULKAN_SDK=<sdk>.")
-endif()
-
 # ── muyo_llm ─────────────────────────────────────────────────────────────────
 file(GLOB_RECURSE MUYO_LLM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
@@ -71,12 +55,6 @@ target_include_directories(muyo_llm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # owns validation-layer policy (`InitializeDeviceWithValidation`), which is host policy since #58;
 # linking it here is how this host opts in, and it is not installed or exported by Muyo.
 target_link_libraries(muyo_llm PRIVATE muyo_rg muyo_debug ${Vulkan_LIBRARIES})
-# Muyo's public headers include <vulkan/vulkan.h> and, since the descriptor-heap track, use
-# extension types that only the 1.4.363+ headers define. FindVulkan resolves those from
-# $VULKAN_SDK, but muyo_rg does not propagate its include directory, so an embedder that links
-# the library still compiles its own translation units against /usr/include and fails on
-# `PFN_vkCmdPushDataEXT`. Naming the include dir here is the consumer-side half of that gap.
-target_include_directories(muyo_llm PRIVATE ${Vulkan_INCLUDE_DIRS})
 target_compile_options(muyo_llm PRIVATE -Wall)
 
 # ── Shaders ──────────────────────────────────────────────────────────────────
@@ -93,18 +71,6 @@ else()
 endif()
 set(MUYO_LLM_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
-# glslc emits ShaderNonUniform + StorageBufferArrayNonUniformIndexing for a dynamically indexed
-# `layout(descriptor_heap)` array. The device does not enable that Vulkan 1.2 feature and a consumer
-# cannot (Muyo's CreateDevice owns the feature chain), so the build removes the two capability lines
-# the uniform push-data index does not need. The script also refuses a shader or included header that
-# calls `nonuniformEXT`, which the capability alone cannot distinguish with this glslc. See
-# tools/strip_nonuniform_capability.py and F15.
-get_filename_component(MUYO_LLM_VULKAN_BIN "${GLSLC_EXECUTABLE}" DIRECTORY)
-find_program(SPIRV_DIS_EXECUTABLE NAMES spirv-dis HINTS "${MUYO_LLM_VULKAN_BIN}" NO_DEFAULT_PATH REQUIRED)
-find_program(SPIRV_AS_EXECUTABLE NAMES spirv-as HINTS "${MUYO_LLM_VULKAN_BIN}" NO_DEFAULT_PATH REQUIRED)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-set(MUYO_LLM_STRIP_NONUNIFORM "${CMAKE_CURRENT_SOURCE_DIR}/tools/strip_nonuniform_capability.py")
-
 # Own shaders: plain, one stage, no defines. Not recursive, so the vendored llama.cpp
 # shaders under shaders/llama/ (which each need their own -D set) are handled separately below.
 file(GLOB MUYO_LLM_SHADER_SOURCES CONFIGURE_DEPENDS
@@ -118,9 +84,7 @@ foreach (SHADER_SOURCE ${MUYO_LLM_SHADER_SOURCES})
         OUTPUT ${SPIRV}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MUYO_LLM_SHADER_OUTPUT_DIR}"
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.4 -fshader-stage=compute ${SHADER_SOURCE} -o ${SPIRV}
-        COMMAND ${Python3_EXECUTABLE} "${MUYO_LLM_STRIP_NONUNIFORM}" --dis "${SPIRV_DIS_EXECUTABLE}"
-                --as "${SPIRV_AS_EXECUTABLE}" --source ${SHADER_SOURCE} ${SPIRV}
-        DEPENDS ${SHADER_SOURCE} "${MUYO_LLM_STRIP_NONUNIFORM}"
+        DEPENDS ${SHADER_SOURCE}
         COMMENT "Compiling ${SHADER_NAME}"
         VERBATIM)
     list(APPEND MUYO_LLM_SPIRV_FILES ${SPIRV})
@@ -143,18 +107,12 @@ function(muyo_llm_llama_shader name source defines)
         list(APPEND flags "-D${def}")
     endforeach()
     set(spv "${MUYO_LLM_SHADER_OUTPUT_DIR}/${name}.comp.spv")
-    set(include_flags "")
-    foreach(dep ${ARGN})
-        list(APPEND include_flags --include "${dep}")
-    endforeach()
     add_custom_command(
         OUTPUT ${spv}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MUYO_LLM_SHADER_OUTPUT_DIR}"
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.4 -fshader-stage=compute ${flags}
                 "${LLAMA_SHADER_DIR}/${source}" -o ${spv}
-        COMMAND ${Python3_EXECUTABLE} "${MUYO_LLM_STRIP_NONUNIFORM}" --dis "${SPIRV_DIS_EXECUTABLE}"
-                --as "${SPIRV_AS_EXECUTABLE}" --source "${LLAMA_SHADER_DIR}/${source}" ${include_flags} ${spv}
-        DEPENDS "${LLAMA_SHADER_DIR}/${source}" "${MUYO_LLM_STRIP_NONUNIFORM}" ${ARGN}
+        DEPENDS "${LLAMA_SHADER_DIR}/${source}" ${ARGN}
         COMMENT "Compiling ${name}.comp (llama.cpp)"
         VERBATIM)
     set_property(GLOBAL APPEND PROPERTY MUYO_LLM_LLAMA_SPIRV ${spv})

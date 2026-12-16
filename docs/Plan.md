@@ -32,8 +32,8 @@ multi-session serving; training; prefill/batching (deferred to v2); quantization
   source and compiled by us. `ggml-vulkan` itself is not linked.
 - **Platform:** Vulkan 1.4 with `VK_EXT_descriptor_heap` + `VK_KHR_shader_untyped_pointers` (the
   graph is descriptor-heap-only since Muyo B1b). Cooperative matrix is the target for the GEMM
-  path (§5.3), not a requirement of the current 12 modes; no single physical driver on this host
-  covers both, which is F23.
+  path (§5.3), not a requirement of the current 12 modes; this sandbox reaches only llvmpipe, which
+  covers both, while the PHOENIX2 review host has both on a physical driver (F23).
 
 ## 3. Why this workload
 
@@ -59,7 +59,7 @@ render frame and can follow.
 | Area | Decision | Rationale |
 | --- | --- | --- |
 | Repository | `muyo-llm`, separate from Muyo | Keeps consumer and library separate; same owner (`v3c70r`). |
-| Consuming Muyo | git submodule + `add_subdirectory`; link `muyo_rg` (which links `muyo_device` PUBLIC) and `muyo_debug` for host validation | **Works as of Muyo #68**, merged `0617102`. Muyo #318 removed the engine target, its third-party stack and the `Shaders` target, so the library edge is `muyo_rg` + `muyo_device`; the shader corpus and assets live in `muyo-renderer` and this repo supplies its own. The embed still needs the **Vulkan SDK 1.4.363+ on the environment and sourced** (the graph is descriptor-heap-only, so the headers must define `VK_EXT_descriptor_heap` and `glslc` must accept `GL_EXT_descriptor_heap`) and still needs **network** (VMA is fetched). Third-party target names (`SPIRV-Reflect`, `VulkanMemoryAllocator`) remain global. Muyo #73 landed the installable package, which is the alternative to the submodule. |
+| Consuming Muyo | git submodule + `add_subdirectory`; link `muyo_rg` (which links `muyo_device` PUBLIC) and `muyo_debug` for host validation; own the device and memory allocator | **Works as of Muyo #68**, merged `0617102`. Muyo #318 removed the engine target, its third-party stack and the `Shaders` target, so the library edge is `muyo_rg` + `muyo_device`; the shader corpus and assets live in `muyo-renderer` and this repo supplies its own. Muyo #324 removed the process-wide device/allocator, so `HeadlessContext` owns both and constructs `VkGraphResourceAllocator(device, allocator)`; the graph's public buffer declarations use `GraphMemoryUsage` (#293). The embed still needs the **Vulkan SDK 1.4.363+ on the environment and sourced** (the graph is descriptor-heap-only, so `glslc` must accept `GL_EXT_descriptor_heap`; `muyo_device` propagates the SDK include directory since #338) and still needs **network** (VMA is fetched). Third-party target names (`SPIRV-Reflect`, `VulkanMemoryAllocator`) remain global. Muyo #73 landed the installable package, which is the alternative to the submodule. |
 | Shaders | Vendor llama.cpp `vulkan-shaders` sources + our own `glslc` rules | No `ggml-vulkan` dependency; only sources and contracts. Since Muyo B1b the graph is descriptor-heap-only, so the vendored heads and the dispatched shaders are compiled with `GL_EXT_descriptor_heap` and index a `heap[]` table in push data. |
 | Shader contract layer | Per-op C++ wrapper replicating defines, spec constants, push-constant struct and heap slots | Muyo has no such layer; this is the bulk of the work. |
 | Push data | Define the struct in muyo-llm; fill `heap[]` from `ctx.GetHeapIndex` and record the block with `ctx.PushData` | The heap pipeline has no `VkPipelineLayout`, so `vkCmdPushConstants` is gone; see §5.1. |
@@ -121,16 +121,15 @@ Probing per physical device and per ICD:
 | llvmpipe | lavapipe | YES, rev 2 | M=8 N=8 K=8 |
 
 The table predates the descriptor-heap-only graph. Since B1b the graph requires
-`VK_EXT_descriptor_heap`, and the only driver in the table with cooperative matrix - AMDVLK - does not
-expose it (reported; this sandbox cannot start AMDVLK to re-measure). RADV exposes the heap path but
-not cooperative matrix. So no single physical driver here exercises both halves, and the current 12
-modes do not need to: they only query cooperative matrix (`src/main.cpp:89`), and no shader is
-compiled with `COOPMAT`. F23 records the consequence and the evidence.
+`VK_EXT_descriptor_heap`. The round-2 review host (`qgu-mini-builder`, AMD Radeon 740M / RADV
+PHOENIX2) reports both descriptor heap and cooperative matrix, so a physical driver with both
+capabilities exists; this sandbox still reaches only llvmpipe (F23). The current 12 modes do not need
+cooperative matrix: they only query it (`src/main.cpp:89`), and no shader is compiled with `COOPMAT`.
 
-That reopens the no-fallback decision below for M2: it assumed a driver with both capabilities. The
-options are to keep the F32/F16 GEMV path as the validated one until a host exposes both, or to
-validate the coopmat GEMM on such a host before making it blocking. llvmpipe has both extensions but
-is not a performance/feature-representative substitute, and `--forward` already stops there at F18.
+The M2 no-fallback decision is therefore still conditional on a host with both: the PHOENIX2 host
+can validate the coopmat GEMM, while the sandbox's llvmpipe is a software substitute, and
+`--forward` already stops there at F18. Keep the F32/F16 GEMV path as the validated fallback until
+that validation runs.
 
 **Enablement landed** in [Muyo #63](https://github.com/v3c70r/Muyo/issues/63): the device layer queries the
 extension and its feature, enables both when the extension is requested, and fails with a named error when a
@@ -187,10 +186,11 @@ host can supply SPIR-V words from memory or a configurable search path; the defa
 
 ### 5.5 Known constraints, to be measured rather than assumed
 
-- The device is still the process-wide `GetRenderDevice()` in this consumer; the graph itself no
-  longer looks anything up. `RenderGraphServices` is `{device, resourceAllocator, descriptorHeap}`
-  (plus optional caches and shader source); #272 removed `resourceManager` and #318 removed the
-  engine that owned it.
+- The consumer owns its `VkRenderDevice` and `VkMemoryAllocator` in `HeadlessContext`; Muyo #324
+  removed the process-wide device and allocator (consumer side of #383). `RenderGraphServices` is
+  `{device, resourceAllocator, descriptorHeap}` (plus optional caches and shader source); #272
+  removed `resourceManager` and #318 removed the engine that owned it. Graph buffers use
+  `GraphMemoryUsage`, not VMA enums (#293).
 - `RenderGraphNodeContext` no longer exposes `meshManager`: #272 took the engine types out of the
   graph's public surface. This consumer's node callbacks see only the command buffer, pipeline state
   and the injected heap.
@@ -282,11 +282,11 @@ diffs greedy tokens against llama.cpp, and now also diffs token ids for ASCII, a
 Japanese, emoji and a rendered ChatML turn. Not done: batched prefill (the prompt is still fed one
 token at a time).
 
-**Reopened at the `2895de6` pin.** On the reviewer's RTX 3090 - the only device in that loop that can
-run the whole model - `--forward` produces wrong, nondeterministic tokens at this head and at `main`;
-F24 records the evidence and the apparent read-before-write on layer 4 (Muyo #344). The 12 small
-modes still pass, and the dumps are bit-identical to `main`, so the migration did not cause it. M4 is
-not green until F24 is triaged and the greedy tokens match again.
+**Reopened at `2895de6`, resolved at `d636ee7`.** The reviewer's RTX 3090 produced wrong,
+nondeterministic tokens at `2895de6` and at `main` (F24; Muyo #344). The barrier state now keeps
+every reader and orders each reader after a pending write (`3ec8198`); the fix was verified on the
+RADV PHOENIX2 and RTX 3090 review hosts and #344 is closed. This sandbox still cannot run
+`--forward`, so the 12 small modes and the review-host runs are the evidence.
 
 ### M5 — Maturity assessment and feedback
 
