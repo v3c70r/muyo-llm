@@ -661,7 +661,7 @@ blocks `/dev/dri`, F23), so the PR's sanitize row is llvmpipe-only and says so.
 
 ## F27 — the sanitize gate's leak half is per-driver, and the suppressions were too narrow
 
-**C, confirmed, resolved in this branch.** Muyo's round-2 review ran the sanitize build on an AMD
+**C, confirmed; resolved on llvmpipe, still red on RADV PHOENIX2.** Muyo's round-2 review ran the sanitize build on an AMD
 Radeon 740M (RADV PHOENIX2) and found `scripts/sanity.sh sanitize` still exiting 1 at `--smoke`:
 256 B / 2 allocations, `<unknown module>` frames under the loader's
 `setup_loader_term_phys_devs` / a driver `pthread_once`, no project frames. The two module-scoped
@@ -669,11 +669,17 @@ Radeon 740M (RADV PHOENIX2) and found `scripts/sanity.sh sanitize` still exiting
 `san.supp` carries loader-frame entries the consumer lacked. The same failure shape exists at the
 base pin, so it is a driver/loader environment limit rather than the migration.
 
-Resolved consumer-side by adding the loader-scoped entries (`loader_open_layer_file`,
-`loader_platform_open_library`, `setup_loader_term_phys_devs`, `loader_scanned_icd_add`) that Muyo
-uses for the same report. The UB half is device-independent after F26; the leak half remains a
-per-driver report, and the row names the device when it is red. This is N1 from the PR #2 round-2
-review.
+Consumer-side, the loader-scoped entries (`loader_open_layer_file`,
+`loader_platform_open_library`, `setup_loader_term_phys_devs`, `loader_scanned_icd_add`) halve the
+RADV report from 256 B / 2 allocations to 128 B / 1 allocation, and make llvmpipe exit 0. They do
+not resolve the RADV case: the survivor is a driver `realloc` under `__pthread_once` in
+`<unknown module>`, a frame no module- or loader-scoped entry can match, so
+`scripts/sanity.sh sanitize` still exits 1 on every mode on that host with 0 project frames. Muyo's
+own `sanity.sh sanitize` fails there the same way; Muyo's CI tolerates it through
+`check_sanitizer_report.py`'s attributable-frame rule, which this consumer's gate does not have.
+The row therefore stays red on RADV PHOENIX2 and its leak-half exit status should be read as
+advisory there, as it is for Muyo; the UB half is device-independent after F26. This is N1 from the
+PR #2 round-2 review, restated for the RADV host.
 
 ## F28 — `sanity.sh format` passed vacuously when the formatter failed
 
