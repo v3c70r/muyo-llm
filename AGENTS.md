@@ -26,19 +26,21 @@ Muyo is embedded via `add_subdirectory`. The submodule is the shipping path; a d
 of Muyo can be substituted without re-initialising submodules.
 
 The Vulkan SDK must be **on the environment and sourced** (`source <sdk>/setup-env.sh`), 1.4.363 or
-newer. Since Muyo's B1b the graph is descriptor-heap-only: configuring needs headers that define
-`VK_EXT_descriptor_heap`, the shader build needs a `glslc` that accepts `GL_EXT_descriptor_heap`, and
-running needs the SDK's loader and validation layers (an older loader rejects the heap structures).
-The device must expose `VK_EXT_descriptor_heap` and `VK_KHR_shader_untyped_pointers`; llvmpipe does.
-CMake fails with a named message if the headers are too old, rather than letting Muyo's headers
-produce the diagnosis.
+newer. Since Muyo's B1b the graph is descriptor-heap-only: the shader build needs a `glslc` that
+accepts `GL_EXT_descriptor_heap`, and running needs the SDK's loader and validation layers (an older
+loader rejects the heap structures). The device must expose `VK_EXT_descriptor_heap` and
+`VK_KHR_shader_untyped_pointers`; llvmpipe does. Muyo's `muyo_device` target now propagates the SDK's
+Vulkan include directory itself (#338), so this repository names no include path.
 
 Muyo #318 split the engine out: there is no `muyo` target, `RenderResourceManager`,
 `BufferResource`, `DescriptorManager` or `SamplerManager` any more. Link `muyo_rg` (which links
-`muyo_device` PUBLIC) and `muyo_debug` for the host's validation opt-in. The graph's allocations come
-from the `IGraphResourceAllocator` `HeadlessContext` owns (`VkGraphResourceAllocator`), and host
-upload/readback of a graph-owned buffer goes through `RenderGraphBuilder::ResolveResource` +
-`IGraphBuffer` (`src/GraphBuffers.h`, and F20 for why the helper exists).
+`muyo_device` PUBLIC) and `muyo_debug` for the host's validation opt-in. Muyo #324 removed the
+process-wide device and memory allocator: `HeadlessContext` owns a `VkRenderDevice` and a
+`VkMemoryAllocator`, constructs `VkGraphResourceAllocator(device, allocator)` from them, and publishes
+the three graph services through `src/GraphServices.h`. Graph buffer declarations use
+`GraphMemoryUsage`, not VMA enums (#293), and host upload/readback goes through
+`RenderGraphBuilder::ResolveResource` + `IGraphBuffer` (`src/GraphBuffers.h`; the resolver is mutable
+since #341).
 
 ```bash
 # against the submodule (after `git submodule update --init --recursive`)

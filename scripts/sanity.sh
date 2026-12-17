@@ -43,7 +43,7 @@ fail=0
 
 cmd_format() {
     bold "format: lines changed vs $BASE"
-    local diff tool out
+    local diff tool out rc
     diff="$(git diff -U0 --no-color "$BASE" -- "${SRC_GLOBS[@]}")"
     if [ -z "$diff" ]; then
         ok "no changed C++ files"
@@ -55,9 +55,13 @@ cmd_format() {
         return
     fi
     out="$(printf '%s' "$diff" | "$tool" -p1)"
+    rc=$?
     if [ -n "$out" ]; then
         bad "format issues:"
         printf '%s\n' "$out"
+        fail=1
+    elif [ "$rc" -ne 0 ]; then
+        bad "formatter failed (exit $rc)"
         fail=1
     else
         ok "format OK"

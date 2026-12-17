@@ -14,12 +14,11 @@
 #include "RenderGraph/RenderGraphNodeResource.h"
 #include "RenderGraph/RenderGraphResourceDesc.h"
 #include "VkRenderDevice.h"
-#include "vk_mem_alloc.h"
 
 namespace muyo_llm
 {
-using Muyo::GetRenderDevice;
 using Muyo::RenderGraph::BufferResourceDesc;
+using Muyo::RenderGraph::GraphMemoryUsage;
 using Muyo::RenderGraph::QueueType;
 using Muyo::RenderGraph::RenderGraphBuilder;
 using Muyo::RenderGraph::RenderGraphNodeContext;
@@ -101,13 +100,13 @@ int RunElementwiseAdd()
     // `SetData`, which stages the copy rather than assuming host-visible device memory. D is read back on the
     // host, so CPU_TO_GPU. `PartialSums` is heap slot 3, which `add.comp` declares and indexes
     // unconditionally even when ADD_RMS is off.
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     const auto floatBuffer = [](uint32_t count, VkBufferUsageFlags usage)
     {
         return BufferResourceDesc{.count = count,
                                   .stride = sizeof(float),
                                   .usage = usage,
-                                  .memoryProperties = VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                  .memoryProperties = GraphMemoryUsage::CpuToGpu,
                                   .lifetime = ResourceLifetime::Persistent};
     };
     builder.AddResource("MatrixA", floatBuffer(K_ELEMENT_COUNT, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT));

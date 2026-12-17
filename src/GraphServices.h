@@ -6,6 +6,19 @@
 
 namespace muyo_llm
 {
+/// The device this host owns.
+///
+/// Muyo #324 removed the process-wide `VkRenderDevice` and `VkMemoryAllocator`; `HeadlessContext` now
+/// constructs and owns both and publishes the device here for the graph services, the smoke test and
+/// the node code. The many `GetRenderDevice()` sites this replaces all called the same object, so one
+/// handle is the direct replacement; it goes away when a mode owns its own context.
+/// @return The current context's device, or nullptr before `HeadlessContext` is constructed.
+inline Muyo::VkRenderDevice*& RenderDeviceHandle()
+{
+    static Muyo::VkRenderDevice* pDevice = nullptr;
+    return pDevice;
+}
+
 /// The heap every graph built in this process shares.
 ///
 /// Muyo's graph path is descriptor-heap-only since B1b: `RenderGraphServices::descriptorHeap` is
@@ -43,7 +56,7 @@ inline Muyo::RenderGraph::IGraphResourceAllocator*& GraphResourceAllocatorHandle
 /// service; Muyo #318 removed it and the allocator above replaces it.
 inline Muyo::RenderGraph::RenderGraphServices GraphServices()
 {
-    return Muyo::RenderGraph::RenderGraphServices{.device = Muyo::GetRenderDevice(),
+    return Muyo::RenderGraph::RenderGraphServices{.device = RenderDeviceHandle(),
                                                   .resourceAllocator = GraphResourceAllocatorHandle(),
                                                   .descriptorHeap = DescriptorHeapServiceHandle()};
 }
